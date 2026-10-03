@@ -1,4 +1,5 @@
 #include "http_files.h"
+#include "http_events.h"
 #include "storage_mgr.h"
 #include "storage_files.h"
 #include "config_mgr.h"
@@ -29,7 +30,7 @@ static TaskHandle_t s_worker;
 extern const unsigned char files_html_start[] asm("_binary_files_html_start");
 extern const unsigned char files_html_end[] asm("_binary_files_html_end");
 
-static esp_err_t json_response(httpd_req_t *req, cJSON *json, const char *status)
+esp_err_t http_files_json(httpd_req_t *req, cJSON *json, const char *status)
 {
     char *text = cJSON_PrintUnformatted(json);
     cJSON_Delete(json);
@@ -42,11 +43,11 @@ static esp_err_t json_response(httpd_req_t *req, cJSON *json, const char *status
     free(text);
     return err;
 }
-static esp_err_t error(httpd_req_t *req, const char *status, const char *message)
+esp_err_t http_files_error(httpd_req_t *req, const char *status, const char *message)
 {
     cJSON *j = cJSON_CreateObject();
     if (j) cJSON_AddStringToObject(j, "error", message);
-    json_response(req, j, status);
+    http_files_json(req, j, status);
     return ESP_FAIL; /* close this session, including any unread request body */
 }
 static esp_err_t success(httpd_req_t *req)
@@ -74,7 +75,7 @@ static esp_err_t volumes(httpd_req_t *req)
         }
         cJSON_AddItemToArray(array, v);
     }
-    return json_response(req, j, "200 OK");
+    return http_files_json(req, j, "200 OK");
 }
 static esp_err_t active_config(httpd_req_t *req)
 {
@@ -106,7 +107,7 @@ static esp_err_t active_config(httpd_req_t *req)
         cJSON_AddStringToObject(table, "volume", leap.loaded ? leap.volume : "builtin");
         if (leap.loaded) cJSON_AddNumberToObject(table, "expires_unix", (double)leap.expires_unix_s);
     }
-    return json_response(req, j, "200 OK");
+    return http_files_json(req, j, "200 OK");
 }
 static int name_compare(const void *a, const void *b)
 {
@@ -135,14 +136,14 @@ static esp_err_t listing(httpd_req_t *req, const char *volume, const char *root,
     } else {
         snprintf(path, sizeof path, "%s/%.*s", root, (int)strlen(relative) - 1, relative);
         DIR *dir = opendir(path);
-        if (!dir && errno != ENOENT) { cJSON_Delete(j); return error(req, "500 Internal Server Error", "cannot list directory"); }
+        if (!dir && errno != ENOENT) { cJSON_Delete(j); return http_files_error(req, "500 Internal Server Error", "cannot list directory"); }
         if (dir) {
             struct dirent *ent;
             unsigned count = 0;
             bool truncated = false;
             bool oom = false;
             char **names = calloc(256, sizeof *names);
-            if (!names) { closedir(dir); cJSON_Delete(j); return error(req, "500 Internal Server Error", "out of memory"); }
+            if (!names) { closedir(dir); cJSON_Delete(j); return http_files_error(req, "500 Internal Server Error", "out of memory"); }
             while ((ent = readdir(dir))) {
                 char rel[STORAGE_REL_MAX];
                 int n = snprintf(rel, sizeof rel, "%s%s", relative, ent->d_name);
@@ -170,7 +171,7 @@ static esp_err_t listing(httpd_req_t *req, const char *volume, const char *root,
             if (oom) {
                 for (unsigned i = 0; i < count; ++i) free(names[i]);
                 free(names); cJSON_Delete(j);
-                return error(req, "500 Internal Server Error", "out of memory");
+                return http_files_error(req, "500 Internal Server Error", "out of memory");
             }
             qsort(names, count, sizeof *names, name_compare);
             for (unsigned i = 0; i < count; ++i) {
@@ -183,7 +184,7 @@ static esp_err_t listing(httpd_req_t *req, const char *volume, const char *root,
             cJSON_AddBoolToObject(j, "truncated", truncated);
         }
     }
-    return json_response(req, j, "200 OK");
+    return http_files_json(req, j, "200 OK");
 }
 /* Briefly release the storage mutex between transfer chunks so the audio
  * reader (higher priority) can refill its buffer. Returns false if a mount,
@@ -203,9 +204,9 @@ static int64_t transfer_budget_us(uint64_t bytes)
 static esp_err_t download(httpd_req_t *req, const char *path, const char *relative)
 {
     FILE *f = fopen(path, "rb");
-    if (!f) return error(req, errno == ENOENT ? "404 Not Found" : "500 Internal Server Error", "file unavailable");
+    if (!f) return http_files_error(req, errno == ENOENT ? "404 Not Found" : "500 Internal Server Error", "file unavailable");
     struct stat st;
-    if (fstat(fileno(f), &st) || !S_ISREG(st.st_mode)) { fclose(f); return error(req, "404 Not Found", "not a regular file"); }
+    if (fstat(fileno(f), &st) || !S_ISREG(st.st_mode)) { fclose(f); return http_files_error(req, "404 Not Found", "not a regular file"); }
     char disposition[STORAGE_REL_MAX + 40];
     const char *name = strrchr(relative, '/'); name = name ? name + 1 : relative;
     snprintf(disposition, sizeof disposition, "attachment; filename=\"%s\"", name);
@@ -271,7 +272,7 @@ static esp_err_t commit_staged(httpd_req_t *req, const char *volume, const char 
     }
     if (!ok) {
         if (storage_txn_recover(root)) fail_text = "transaction recovery required; data preserved for inspection";
-        return error(req, fail_status, fail_text);
+        return http_files_error(req, fail_status, fail_text);
     }
     if (!strncmp(relative, "config/", 7)) config_mgr_reload_locked();
     if (!strncmp(relative, "time/", 5)) leap_mgr_reload_locked();
@@ -285,27 +286,27 @@ static esp_err_t check_destination(httpd_req_t *req, const char *volume, const c
                                    const char *relative, uint64_t bytes)
 {
     if (!bytes || bytes > storage_file_limit(relative))
-        return error(req, "413 Content Too Large", "JSON and leap table limit 16 KiB; WAV/FLAC limit 64 MiB; empty files rejected");
+        return http_files_error(req, "413 Content Too Large", "JSON and leap table limit 16 KiB; WAV/FLAC limit 64 MiB; empty files rejected");
     uint64_t total, available;
-    if (!storage_space_locked(volume, &total, &available)) return error(req, "503 Service Unavailable", "cannot query storage");
-    if (available < bytes + 65536ULL) return error(req, "507 Insufficient Storage", "need room for complete temporary upload and metadata");
+    if (!storage_space_locked(volume, &total, &available)) return http_files_error(req, "503 Service Unavailable", "cannot query storage");
+    if (available < bytes + 65536ULL) return http_files_error(req, "507 Insufficient Storage", "need room for complete temporary upload and metadata");
     if (!strncmp(relative, "config/", 7)) {
         char destination[STORAGE_PATH_MAX];
         snprintf(destination, sizeof destination, "%s/%s", root, relative);
         struct stat existing;
-        if (!stat(destination, &existing)) return error(req, "409 Conflict", "config versions cannot be overwritten");
-        if (errno != ENOENT) return error(req, "500 Internal Server Error", "cannot check config version");
+        if (!stat(destination, &existing)) return http_files_error(req, "409 Conflict", "config versions cannot be overwritten");
+        if (errno != ENOENT) return http_files_error(req, "500 Internal Server Error", "cannot check config version");
     }
     return ESP_OK;
 }
 
 static esp_err_t upload(httpd_req_t *req, const char *volume, const char *root, const char *relative)
 {
-    if (httpd_req_get_hdr_value_len(req, "Transfer-Encoding")) return error(req, "400 Bad Request", "use a Content-Length upload");
+    if (httpd_req_get_hdr_value_len(req, "Transfer-Encoding")) return http_files_error(req, "400 Bad Request", "use a Content-Length upload");
     esp_err_t checked = check_destination(req, volume, root, relative, req->content_len);
     if (checked != ESP_OK) return checked;
     int fd = storage_txn_begin(root, relative);
-    if (fd < 0) return error(req, "500 Internal Server Error", "cannot begin upload transaction");
+    if (fd < 0) return http_files_error(req, "500 Internal Server Error", "cannot begin upload transaction");
     char buffer[4096];
     size_t remaining = req->content_len;
     bool ok = true;
@@ -320,7 +321,7 @@ static esp_err_t upload(httpd_req_t *req, const char *volume, const char *root, 
         if (ok && !yield_storage()) {
             /* The volume changed under us: the staged upload is gone or stale. */
             close(fd);
-            return error(req, "503 Service Unavailable", "storage changed during upload; retry");
+            return http_files_error(req, "503 Service Unavailable", "storage changed during upload; retry");
         }
     }
     if (ok) ok = fsync(fd) == 0;
@@ -334,11 +335,11 @@ static esp_err_t upload(httpd_req_t *req, const char *volume, const char *root, 
 static esp_err_t copy(httpd_req_t *req)
 {
     char body[256];
-    if (!req->content_len || req->content_len >= sizeof body) return error(req, "400 Bad Request", "expected a small JSON body");
+    if (!req->content_len || req->content_len >= sizeof body) return http_files_error(req, "400 Bad Request", "expected a small JSON body");
     size_t got = 0;
     while (got < req->content_len) {
         int n = httpd_req_recv(req, body + got, req->content_len - got);
-        if (n <= 0) return error(req, "408 Request Timeout", "request body interrupted");
+        if (n <= 0) return http_files_error(req, "408 Request Timeout", "request body interrupted");
         got += (size_t)n;
     }
     cJSON *json = cJSON_ParseWithLength(body, got);
@@ -353,8 +354,8 @@ static esp_err_t copy(httpd_req_t *req)
     cJSON_Delete(json);
     if ((strcmp(src, "sd") && strcmp(src, "flash")) || (strcmp(dst, "sd") && strcmp(dst, "flash")) ||
         !strcmp(src, dst) || !storage_file_allowed(relative))
-        return error(req, "400 Bad Request", "need from/to as sd|flash (different) and a managed file path");
-    if (!storage_mounted_locked(src) || !storage_mounted_locked(dst)) return error(req, "503 Service Unavailable", "both volumes must be mounted");
+        return http_files_error(req, "400 Bad Request", "need from/to as sd|flash (different) and a managed file path");
+    if (!storage_mounted_locked(src) || !storage_mounted_locked(dst)) return http_files_error(req, "503 Service Unavailable", "both volumes must be mounted");
     const char *src_root = storage_root(src), *dst_root = storage_root(dst);
     char source[STORAGE_PATH_MAX];
     snprintf(source, sizeof source, "%s/%s", src_root, relative);
@@ -362,12 +363,12 @@ static esp_err_t copy(httpd_req_t *req)
     struct stat st;
     if (!in || fstat(fileno(in), &st) || !S_ISREG(st.st_mode)) {
         if (in) fclose(in);
-        return error(req, "404 Not Found", "source file unavailable");
+        return http_files_error(req, "404 Not Found", "source file unavailable");
     }
     esp_err_t checked = check_destination(req, dst, dst_root, relative, (uint64_t)st.st_size);
     if (checked != ESP_OK) { fclose(in); return checked; }
     int fd = storage_txn_begin(dst_root, relative);
-    if (fd < 0) { fclose(in); return error(req, "500 Internal Server Error", "cannot begin copy transaction"); }
+    if (fd < 0) { fclose(in); return http_files_error(req, "500 Internal Server Error", "cannot begin copy transaction"); }
     char buffer[4096];
     size_t n;
     bool ok = true;
@@ -376,7 +377,7 @@ static esp_err_t copy(httpd_req_t *req)
         ok = write(fd, buffer, n) == (ssize_t)n && esp_timer_get_time() < deadline;
         if (ok && !yield_storage()) {
             close(fd); fclose(in);
-            return error(req, "503 Service Unavailable", "storage changed during copy; retry");
+            return http_files_error(req, "503 Service Unavailable", "storage changed during copy; retry");
         }
     }
     if (ferror(in)) ok = false;
@@ -392,14 +393,14 @@ static void cleanup_visit(const char *relative, void *context)
 /* GET previews and POST applies config cleanup for one volume. */
 static esp_err_t cleanup(httpd_req_t *req, const char *volume)
 {
-    if (req->method == HTTP_POST && req->content_len) return error(req, "400 Bad Request", "cleanup takes no body");
+    if (req->method == HTTP_POST && req->content_len) return http_files_error(req, "400 Bad Request", "cleanup takes no body");
     cJSON *j = cJSON_CreateObject(), *list = cJSON_CreateArray();
-    if (!j || !list) { cJSON_Delete(j); cJSON_Delete(list); return error(req, "500 Internal Server Error", "out of memory"); }
+    if (!j || !list) { cJSON_Delete(j); cJSON_Delete(list); return http_files_error(req, "500 Internal Server Error", "out of memory"); }
     bool apply = req->method == HTTP_POST;
     char kept[STORAGE_REL_MAX];
     int result = config_mgr_cleanup_locked(volume, apply, kept, cleanup_visit, list);
-    if (result == CONFIG_CLEANUP_UNMOUNTED) { cJSON_Delete(j); cJSON_Delete(list); return error(req, "503 Service Unavailable", "volume is not mounted"); }
-    if (result == -1 && !apply) { cJSON_Delete(j); cJSON_Delete(list); return error(req, "500 Internal Server Error", "cannot scan config directory"); }
+    if (result == CONFIG_CLEANUP_UNMOUNTED) { cJSON_Delete(j); cJSON_Delete(list); return http_files_error(req, "503 Service Unavailable", "volume is not mounted"); }
+    if (result == -1 && !apply) { cJSON_Delete(j); cJSON_Delete(list); return http_files_error(req, "500 Internal Server Error", "cannot scan config directory"); }
     cJSON_AddStringToObject(j, "volume", volume);
     if (kept[0]) cJSON_AddStringToObject(j, "kept", kept);
     else cJSON_AddNullToObject(j, "kept");
@@ -409,50 +410,51 @@ static esp_err_t cleanup(httpd_req_t *req, const char *volume)
         cJSON_AddStringToObject(j, "note", "no valid config version on this volume; nothing is removed");
     if (result == -1) {
         cJSON_AddStringToObject(j, "error", "removal stopped by a filesystem error; remaining older versions were kept");
-        return json_response(req, j, "500 Internal Server Error");
+        return http_files_json(req, j, "500 Internal Server Error");
     }
-    return json_response(req, j, "200 OK");
+    return http_files_json(req, j, "200 OK");
 }
 static esp_err_t perform(httpd_req_t *req)
 {
+    if (!strncmp(req->uri, "/events/", 8)) return http_events_perform_locked(req);
     if (!strcmp(req->uri, "/fs/") && req->method == HTTP_GET) return volumes(req);
     if (!strcmp(req->uri, "/fs/active") && req->method == HTTP_GET) return active_config(req);
     if (!strcmp(req->uri, "/fs/sd/cleanup") || !strcmp(req->uri, "/fs/flash/cleanup")) {
         const char *volume = req->uri[4] == 's' ? "sd" : "flash";
-        if (req->method != HTTP_GET && req->method != HTTP_POST) return error(req, "405 Method Not Allowed", "use GET to preview or POST to clean up");
+        if (req->method != HTTP_GET && req->method != HTTP_POST) return http_files_error(req, "405 Method Not Allowed", "use GET to preview or POST to clean up");
         return cleanup(req, volume);
     }
     if (!strcmp(req->uri, "/fs/copy")) {
-        if (req->method != HTTP_POST) return error(req, "405 Method Not Allowed", "use POST to copy");
+        if (req->method != HTTP_POST) return http_files_error(req, "405 Method Not Allowed", "use POST to copy");
         return copy(req);
     }
-    if (req->method == HTTP_POST) return error(req, "405 Method Not Allowed", "POST is only used for cleanup and copy");
+    if (req->method == HTTP_POST) return http_files_error(req, "405 Method Not Allowed", "POST is only used for cleanup and copy");
     char volume[8], relative[STORAGE_REL_MAX];
-    if (!storage_parse_uri(req->uri, volume, relative)) return error(req, "400 Bad Request", "invalid managed file path");
-    if (!storage_mounted_locked(volume)) return error(req, "503 Service Unavailable", "volume is not mounted");
+    if (!storage_parse_uri(req->uri, volume, relative)) return http_files_error(req, "400 Bad Request", "invalid managed file path");
+    if (!storage_mounted_locked(volume)) return http_files_error(req, "503 Service Unavailable", "volume is not mounted");
     const char *root = storage_root(volume);
-    if (storage_txn_recover(root)) return error(req, "500 Internal Server Error", "transaction recovery required");
+    if (storage_txn_recover(root)) return http_files_error(req, "500 Internal Server Error", "transaction recovery required");
     if (storage_directory_allowed(relative)) {
-        if (req->method != HTTP_GET) return error(req, "405 Method Not Allowed", "directories are read-only");
+        if (req->method != HTTP_GET) return http_files_error(req, "405 Method Not Allowed", "directories are read-only");
         return listing(req, volume, root, relative);
     }
     char path[STORAGE_PATH_MAX]; snprintf(path, sizeof path, "%s/%s", root, relative);
     if (req->method == HTTP_GET) {
         /* Secrets are write-only over HTTP: upload or delete, never read. */
-        if (!strncmp(relative, "secrets/", 8)) return error(req, "403 Forbidden", "secrets are write-only");
+        if (!strncmp(relative, "secrets/", 8)) return http_files_error(req, "403 Forbidden", "secrets are write-only");
         return download(req, path, relative);
     }
     if (req->method == HTTP_PUT) return upload(req, volume, root, relative);
     if (req->method == HTTP_DELETE) {
         audio_mgr_release_locked(volume, relative);
-        if (unlink(path)) return error(req, errno == ENOENT ? "404 Not Found" : "500 Internal Server Error", "delete failed");
+        if (unlink(path)) return http_files_error(req, errno == ENOENT ? "404 Not Found" : "500 Internal Server Error", "delete failed");
         if (!strncmp(relative, "config/", 7)) config_mgr_reload_locked();
         if (!strncmp(relative, "time/", 5)) leap_mgr_reload_locked();
         if (!strncmp(relative, "secrets/", 8)) wifi_secrets_reload_locked();
         if (!strncmp(relative, "events/", 7)) events_mgr_reload_locked();
         return success(req);
     }
-    return error(req, "405 Method Not Allowed", "unsupported method");
+    return http_files_error(req, "405 Method Not Allowed", "unsupported method");
 }
 static void file_worker(void *arg)
 {
@@ -461,7 +463,7 @@ static void file_worker(void *arg)
     for (;;) {
         if (xQueueReceive(s_requests, &req, portMAX_DELAY) != pdTRUE) continue;
         esp_err_t result;
-        if (!storage_lock(1000)) result = error(req, "503 Service Unavailable", "storage busy");
+        if (!storage_lock(1000)) result = http_files_error(req, "503 Service Unavailable", "storage busy");
         else { result = perform(req); storage_unlock(); }
         int fd = httpd_req_to_sockfd(req);
         httpd_handle_t server = req->handle;
@@ -472,14 +474,14 @@ static void file_worker(void *arg)
 }
 static esp_err_t enqueue(httpd_req_t *req)
 {
-    if (xSemaphoreTake(s_slots, 0) != pdTRUE) return error(req, "503 Service Unavailable", "file transfer queue full");
+    if (xSemaphoreTake(s_slots, 0) != pdTRUE) return http_files_error(req, "503 Service Unavailable", "file transfer queue full");
     httpd_req_t *copy;
     if (httpd_req_async_handler_begin(req, &copy) != ESP_OK) {
         xSemaphoreGive(s_slots);
-        return error(req, "503 Service Unavailable", "cannot allocate request");
+        return http_files_error(req, "503 Service Unavailable", "cannot allocate request");
     }
     if (xQueueSend(s_requests, &copy, 0) != pdTRUE) {
-        error(copy, "503 Service Unavailable", "file transfer queue full");
+        http_files_error(copy, "503 Service Unavailable", "file transfer queue full");
         httpd_req_async_handler_complete(copy);
         xSemaphoreGive(s_slots);
         return ESP_FAIL;
@@ -504,6 +506,9 @@ bool http_files_register(httpd_handle_t server)
         { .uri = "/fs/*", .method = HTTP_PUT, .handler = enqueue },
         { .uri = "/fs/*", .method = HTTP_DELETE, .handler = enqueue },
         { .uri = "/fs/*", .method = HTTP_POST, .handler = enqueue },
+        { .uri = "/events", .method = HTTP_GET, .handler = http_events_page },
+        { .uri = "/events/*", .method = HTTP_GET, .handler = enqueue },
+        { .uri = "/events/*", .method = HTTP_POST, .handler = enqueue },
     };
     for (unsigned i = 0; i < sizeof routes / sizeof routes[0]; ++i)
         if (httpd_register_uri_handler(server, &routes[i]) != ESP_OK) goto fail;

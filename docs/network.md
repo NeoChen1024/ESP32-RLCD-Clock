@@ -68,5 +68,6 @@ LAN.
 | `GET /status` | JSON: Wi-Fi, SNTP and time state, TZ, leap table, audio, [events](events.md#diagnostics), display frames |
 | `GET /snapshot.pbm`, `/snapshot.bmp` | Current framebuffer through the shared `frame_export` encoder (byte-comparable with the host) |
 | `GET /files` | File manager page |
+| `GET /events`, `/events/...` | Event editor page and its list, preview and reload API ([events](events.md#web-editor)) |
 | `/fs/...` | File API ([storage](storage.md#http-file-api)) |
 | `/audio...` | Playback control ([audio](audio.md#control)) |

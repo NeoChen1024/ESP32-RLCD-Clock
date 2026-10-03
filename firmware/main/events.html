@@ -1,0 +1,317 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RLCD Events</title><link rel="stylesheet" href="/web_style.css"></head><body><main>
+<header><div><div class="brand">RLCD TIME SCALE MONITOR</div><h1>Events &amp; alarms</h1></div><nav aria-label="Main navigation"><a href="/">Display</a><a href="/files">Files</a><a href="/events" aria-current="page">Events</a></nav></header>
+<p class="muted">Each event is one file in <code>events/</code> on the volume in use. Events can ring a sound, appear in the upcoming list on the face, or both. Times are the device's local time.</p>
+<section>
+  <div class="toolbar"><button class="primary" id="new">New event</button><button id="refresh">Refresh</button><button id="reload">Reread files</button><button id="stopaudio">Stop audio</button></div>
+  <p id="state" class="muted">Loading…</p><p id="message" role="status" aria-live="polite"></p>
+</section>
+<section>
+  <h2>Events</h2>
+  <div class="tablewrap"><table><thead><tr><th>Event</th><th>Next</th><th>Armed</th><th>Listed</th><th>Actions</th></tr></thead><tbody id="rows"></tbody></table></div>
+</section>
+<footer>Saving replaces <code>events/&lt;name&gt;.json</code> through the file API; the device validates it with the same code it schedules with. When events fire together, once events win, then the rarest pattern. A board button, Stop audio or <code>POST /audio/stop</code> ends ringing.<br>API: <code>GET /events/list</code>, <code>POST /events/preview</code> with an event file body, <code>POST /events/reload</code>.</footer>
+<dialog id="editor" class="wide">
+  <h2 id="edittitle"></h2>
+  <div class="tabs" role="tablist"><button role="tab" id="tabform" aria-selected="true">Form</button><button role="tab" id="tabjson" aria-selected="false">JSON</button></div>
+  <div id="form" class="form">
+    <label>File name<input id="fname" placeholder="morning-alarm.json" spellcheck="false"></label>
+    <label>Title<input id="ftitle" maxlength="40" placeholder="Morning alarm"></label>
+    <div class="checks"><label><input type="checkbox" id="farmed"> Armed</label><label><input type="checkbox" id="fonce"> Once, then disarm</label><label><input type="checkbox" id="flist"> Show in upcoming list</label></div>
+    <fieldset><legend>Date rule</legend>
+      <p class="muted hint">Every field must match; empty matches all. Syntax: lists <code>1,15</code>, ranges <code>3-5</code>, steps <code>*/3</code>.</p>
+      <div class="grid">
+        <label>Years<input id="ryears" placeholder="2027" spellcheck="false"></label>
+        <label>Months<input id="rmonths" placeholder="1-12, */3" spellcheck="false"></label>
+        <label>Days<input id="rdays" placeholder="1-31, L, L-1" spellcheck="false"></label>
+        <label>Nth weekday<input id="rnth" placeholder="1-5, L" spellcheck="false"></label>
+      </div>
+      <label>Weekdays<input id="rweekdays" placeholder="mon-fri, sat,sun" spellcheck="false"></label>
+      <div class="checks" id="wdays"></div>
+    </fieldset>
+    <fieldset><legend>Times of day</legend>
+      <div class="checks"><label><input type="radio" name="tmode" value="allday"> All day (shown, never rings)</label><label><input type="radio" name="tmode" value="list"> At listed times</label><label><input type="radio" name="tmode" value="pattern"> Pattern</label></div>
+      <label id="tlistbox">Times<input id="tlist" placeholder="07:30, 18:00:30" spellcheck="false"></label>
+      <div id="tpatternbox" class="grid">
+        <label>Hours<input id="thours" placeholder="every hour" spellcheck="false"></label>
+        <label>Minutes<input id="tminutes" placeholder="0" spellcheck="false"></label>
+        <label>Seconds<input id="tseconds" placeholder="0" spellcheck="false"></label>
+      </div>
+      <label id="durationbox">Duration (shows NOW)<input id="fduration" placeholder="HH:MM" spellcheck="false"></label>
+    </fieldset>
+    <fieldset><legend>Sound</legend>
+      <div class="grid">
+        <label>File<select id="ssound"></select></label>
+        <label>Volume<input id="svolume" type="number" min="0" max="100" placeholder="default"></label>
+      </div>
+      <div class="checks"><label><input type="checkbox" id="sloop"> Loop (stops after 10 minutes)</label></div>
+    </fieldset>
+  </div>
+  <div id="json" hidden><textarea id="text" spellcheck="false" aria-label="Event JSON"></textarea></div>
+  <div id="preview" class="preview-box" aria-live="polite"></div>
+  <p id="editerror" role="alert"></p>
+  <div class="toolbar"><button class="primary" id="save">Save</button><button id="cancel">Cancel</button></div>
+</dialog>
+</main><script>
+'use strict';
+const $ = id => document.getElementById(id);
+const KNOWN = ['title','armed','once','list','rule','times','duration','sound'];
+const RULE = ['years','months','days','weekdays','nth'], DAYS = ['mon','tue','wed','thu','fri','sat','sun'];
+let state = null, sounds = [], base = {}, original = '', isNew = false, tab = 'form', timer = 0, sequence = 0;
+function message(text,bad=false){$('message').textContent=text;$('message').classList.toggle('bad',bad)}
+async function api(path,options){
+  const r=await fetch(path,options);
+  if(!r.ok){let detail;try{detail=(await r.json()).error}catch{detail=r.statusText}throw Error(r.status+' '+detail)}
+  return r;
+}
+const fileUrl = name => '/fs/'+state.volume+'/events/'+encodeURIComponent(name);
+function button(label,action,klass=''){
+  const b=document.createElement('button');b.textContent=label;b.className=klass;
+  b.onclick=()=>Promise.resolve().then(action).catch(e=>message(e.message,true));return b;
+}
+function cell(text,klass=''){const td=document.createElement('td');td.textContent=text;td.className=klass;return td}
+function when(e){
+  if(!e.next||!e.next.length)return e.armed?(state.running?'none':'—'):'disarmed';
+  return e.next[0].local+(e.all_day?' · all day':'');
+}
+function render(){
+  const s=state, parts=[];
+  parts.push(s.volume?'Volume '+(s.volume==='sd'?'SD card':'internal flash'):'No mounted storage');
+  parts.push(s.time_valid?'Local time '+s.now_local+' ('+s.tz+')':'Time not valid: events are paused');
+  if(s.ringing)parts.push('Ringing: '+s.ringing);
+  if(s.last_fired)parts.push('Last fired: '+s.last_fired.title);
+  if(s.last_suppressed)parts.push('Last suppressed: '+s.last_suppressed.title);
+  if(s.write_failures)parts.push('Write failures: '+s.write_failures+' ('+s.last_write_error+')');
+  if(s.ignored)parts.push(s.ignored+' file(s) ignored');
+  $('state').textContent=parts.join(' · ');
+  $('new').disabled=!s.volume;
+  $('rows').replaceChildren();
+  for(const e of s.events){
+    const tr=document.createElement('tr'), name=document.createElement('td'), actions=document.createElement('td');
+    const title=document.createElement('strong');title.textContent=e.valid?e.title:'Invalid file';
+    const small=document.createElement('div');small.className='muted mono';
+    small.textContent=e.name+(e.valid?(e.once?' · once':'')+(e.sound?' · '+e.sound:' · no sound')+(e.due?' · due '+e.due:''):'');
+    name.append(title,small);
+    if(!e.valid){const err=document.createElement('div');err.className='bad';err.textContent=e.error;name.append(err)}
+    const buttons=document.createElement('div');buttons.className='actions';actions.append(buttons);
+    buttons.append(button('Edit',()=>edit(e.name)));
+    buttons.append(button('Delete',async()=>{
+      if(!confirm('Delete events/'+e.name+'?'))return;
+      await api(fileUrl(e.name),{method:'DELETE'});message('Deleted '+e.name);await refresh();
+    },'danger'));
+    tr.append(name,cell(e.valid?when(e):'—'),toggle(e,'armed'),toggle(e,'list'),actions);
+    $('rows').append(tr);
+  }
+  if(!s.events.length){const tr=document.createElement('tr'),td=cell(s.volume?'No events yet. Use New event to add one.':'Mount SD or initialize internal flash first.','empty');td.colSpan=5;tr.append(td);$('rows').append(tr)}
+}
+function toggle(e,key){
+  const td=document.createElement('td');
+  if(!e.valid){td.textContent='—';return td}
+  const box=document.createElement('input');box.type='checkbox';box.checked=e[key];
+  box.setAttribute('aria-label',(key==='armed'?'Armed: ':'Listed: ')+e.title);
+  box.onchange=()=>quickSet(e.name,key,box.checked).catch(err=>{box.checked=!box.checked;message(err.message,true)});
+  td.append(box);return td;
+}
+async function quickSet(name,key,value){
+  const doc=JSON.parse(await(await api(fileUrl(name))).text());
+  doc[key]=value;
+  if(key==='armed'&&value)delete doc.due;   /* re-arming recomputes the due time */
+  await put(name,doc);
+  message((key==='armed'?(value?'Armed ':'Disarmed '):(value?'Listed ':'Unlisted '))+name);await refresh();
+}
+function put(name,doc){
+  return api(fileUrl(name),{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(doc,null,2)+'\n'});
+}
+async function refresh(){
+  state=await(await api('/events/list')).json();
+  render();
+}
+async function loadSounds(){
+  sounds=[];
+  if(state.volume){
+    const data=await(await api('/fs/'+state.volume+'/sounds/')).json();
+    sounds=data.entries.filter(x=>x.type==='file').map(x=>x.name);
+  }
+}
+/* ---- editor ---- */
+function ordered(doc){
+  const out={};
+  for(const k of KNOWN)if(k in doc)out[k]=doc[k];
+  for(const k in doc)if(!(k in out))out[k]=doc[k];
+  return out;
+}
+function setSoundOptions(current){
+  const names=[...sounds];
+  if(current&&!names.includes(current))names.unshift(current);
+  $('ssound').replaceChildren(new Option('No sound (display only)',''),...names.map(n=>new Option(n+(sounds.includes(n)?'':' (missing)'),n)));
+  $('ssound').value=current||'';
+}
+function syncWeekdays(){
+  const items=$('rweekdays').value.split(',').map(x=>x.trim().toLowerCase()).filter(Boolean);
+  const plain=items.every(x=>DAYS.includes(x));
+  for(const d of DAYS)$('wd'+d).checked=plain&&items.includes(d);
+}
+function timeMode(){return document.querySelector('input[name=tmode]:checked').value}
+function showTimeMode(){
+  const mode=timeMode();
+  $('tlistbox').hidden=mode!=='list';$('tpatternbox').hidden=mode!=='pattern';$('durationbox').hidden=mode==='allday';
+}
+function toForm(doc){
+  const str=v=>v===undefined||v===null?'':String(v);
+  $('ftitle').value=str(doc.title);
+  $('farmed').checked=doc.armed!==false;$('fonce').checked=doc.once===true;$('flist').checked=doc.list!==false;
+  const rule=doc.rule&&typeof doc.rule==='object'?doc.rule:{};
+  for(const k of RULE)$('r'+k).value=str(rule[k]);
+  syncWeekdays();
+  const t=doc.times, mode=Array.isArray(t)?(t.length?'list':'allday'):t&&typeof t==='object'?'pattern':'allday';
+  document.querySelector('input[name=tmode][value='+mode+']').checked=true;
+  $('tlist').value=Array.isArray(t)?t.join(', '):'';
+  const p=mode==='pattern'?t:{};
+  $('thours').value=str(p.hours);$('tminutes').value=str(p.minutes);$('tseconds').value=str(p.seconds);
+  $('fduration').value=str(doc.duration);
+  const sound=doc.sound&&typeof doc.sound==='object'?doc.sound:{};
+  setSoundOptions(sound.file);
+  $('sloop').checked=sound.loop===true;$('svolume').value=str(sound.volume);
+  showTimeMode();
+}
+function fromForm(){
+  const doc={...base};
+  doc.title=$('ftitle').value;
+  doc.armed=$('farmed').checked;
+  if($('fonce').checked)doc.once=true;else delete doc.once;
+  if($('flist').checked)delete doc.list;else doc.list=false;
+  const rule={};
+  for(const k of RULE){const v=$('r'+k).value.trim();if(v)rule[k]=v}
+  doc.rule=rule;
+  const mode=timeMode();
+  if(mode==='list')doc.times=$('tlist').value.split(',').map(x=>x.trim()).filter(Boolean);
+  else if(mode==='pattern'){
+    const p={};
+    for(const k of ['hours','minutes','seconds']){const v=$('t'+k).value.trim();if(v)p[k]=v}
+    doc.times=p;
+  } else delete doc.times;
+  const duration=$('fduration').value.trim();
+  if(duration&&mode!=='allday')doc.duration=duration;else delete doc.duration;
+  if($('ssound').value){
+    const s={file:$('ssound').value};
+    if($('sloop').checked)s.loop=true;
+    const v=$('svolume').value.trim();if(v!=='')s.volume=Number(v);
+    doc.sound=s;
+  } else delete doc.sound;
+  return finish(doc);
+}
+/* A changed schedule, or re-arming, makes the device recompute due. */
+function finish(doc){
+  const key=d=>JSON.stringify([d.armed!==false,d.once===true,d.rule||{},d.times===undefined?null:d.times]);
+  if(!isNew&&key(doc)!==original)delete doc.due;
+  return ordered(doc);
+}
+function current(){
+  if(tab==='form')return fromForm();
+  const doc=JSON.parse($('text').value);
+  if(!doc||Array.isArray(doc)||typeof doc!=='object')throw Error('JSON root must be an object.');
+  return doc;
+}
+function setTab(next){
+  if(next===tab)return;
+  try{
+    if(next==='json'){$('text').value=JSON.stringify(fromForm(),null,2)}
+    else{const doc=JSON.parse($('text').value);if(!doc||Array.isArray(doc)||typeof doc!=='object')throw Error('JSON root must be an object.');base=doc;toForm(doc)}
+  }catch(e){$('editerror').textContent='Cannot switch: '+e.message;return}
+  showTab(next);
+}
+function showTab(next){
+  tab=next;$('editerror').textContent='';
+  $('form').hidden=tab!=='form';$('json').hidden=tab!=='json';
+  $('tabform').setAttribute('aria-selected',tab==='form');$('tabjson').setAttribute('aria-selected',tab==='json');
+}
+function schedulePreview(){clearTimeout(timer);timer=setTimeout(()=>preview().catch(()=>{}),350)}
+async function preview(){
+  const id=++sequence, box=$('preview');
+  let doc;
+  try{doc=current()}catch(e){box.className='preview-box bad';box.textContent=e.message;return}
+  const r=await fetch('/events/preview',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(doc)});
+  let data;try{data=await r.json()}catch{data={error:r.status+' '+r.statusText}}
+  if(id!==sequence)return;
+  if(!r.ok){box.className='preview-box bad';box.textContent='Invalid: '+data.error;return}
+  box.className='preview-box';
+  const lines=[];
+  const kind=data.all_day?'All-day event, never rings':data.per_day+' firing'+(data.per_day===1?'':'s')+' per matching day';
+  lines.push(kind+' · '+data.period+' occurrence'+(data.period===1?'':'s')+' in the 4-year priority window'+(data.once?' · once (ranks first)':''));
+  if(!data.time_valid)lines.push('Device time is not valid, so next occurrences are unknown.');
+  else if(data.expired)lines.push('Expired: due '+data.due+' has passed; the device will disarm it.');
+  else if(!data.next.length)lines.push(data.once?'No future occurrence: the device will disarm it.':'No occurrence in the next eight years.');
+  else{
+    lines.push('Next ('+data.tz+'):');
+    for(const n of data.next)lines.push('  '+n.local+(n.repeated?'  (repeated hour: first pass)':''));
+  }
+  if(!data.armed)lines.push('Disarmed: it will not ring or show.');
+  else if(!data.list)lines.push('Not shown in the upcoming list.');
+  box.textContent=lines.join('\n');
+}
+function slug(title){
+  const s=title.toLowerCase().replace(/[^a-z0-9_-]+/g,'-').replace(/^-+|-+$/g,'').slice(0,60);
+  return (s||'event')+'.json';
+}
+async function edit(name){
+  if(!state.volume)return;
+  await loadSounds();
+  isNew=!name;
+  $('fname').disabled=!isNew;
+  if(isNew){
+    base={title:'',armed:true,rule:{},times:['08:00']};
+    $('fname').value='';$('edittitle').textContent='New event on '+(state.volume==='sd'?'SD card':'internal flash');
+  } else {
+    const text=await(await api(fileUrl(name))).text();
+    $('fname').value=name;$('edittitle').textContent='Edit events/'+name;
+    try{base=JSON.parse(text);if(!base||Array.isArray(base)||typeof base!=='object')throw 0}
+    catch{base=null}
+    if(!base){
+      /* Not an object: only the JSON tab can fix it. */
+      base={};isNew=false;original='';showTab('json');$('text').value=text;
+      $('editor').showModal();schedulePreview();return;
+    }
+  }
+  const d=base;
+  original=JSON.stringify([d.armed!==false,d.once===true,d.rule||{},d.times===undefined?null:d.times]);
+  showTab('form');toForm(base);
+  $('editor').showModal();schedulePreview();
+}
+$('save').onclick=async()=>{
+  try{
+    const doc=current();
+    let name=$('fname').value.trim();
+    if(isNew){
+      if(!name)name=slug(String(doc.title||''));
+      if(!name.endsWith('.json'))name+='.json';
+      if(!/^[A-Za-z0-9_\-. ]+\.json$/.test(name)||name[0]==='.'||name[0]===' ')throw Error('File name: ASCII letters, digits, space, _ - . ending in .json');
+      if(state.events.some(e=>e.name===name))throw Error('events/'+name+' already exists; choose another file name.');
+    }
+    $('save').disabled=true;
+    await put(name,doc);
+    $('editor').close();message('Saved events/'+name);await refresh();
+  }catch(e){$('editerror').textContent=e.message}finally{$('save').disabled=false}
+};
+$('cancel').onclick=()=>$('editor').close();
+$('tabform').onclick=()=>{setTab('form');schedulePreview()};
+$('tabjson').onclick=()=>{setTab('json');schedulePreview()};
+for(const d of DAYS){
+  const label=document.createElement('label'),box=document.createElement('input');
+  box.type='checkbox';box.id='wd'+d;
+  box.onchange=()=>{$('rweekdays').value=DAYS.filter(x=>$('wd'+x).checked).join(',');schedulePreview()};
+  label.append(box,' '+d[0].toUpperCase()+d.slice(1));$('wdays').append(label);
+}
+$('rweekdays').addEventListener('input',syncWeekdays);
+for(const r of document.querySelectorAll('input[name=tmode]'))r.addEventListener('change',showTimeMode);
+$('form').addEventListener('input',schedulePreview);
+$('form').addEventListener('change',schedulePreview);
+$('text').addEventListener('input',schedulePreview);
+$('ftitle').addEventListener('input',()=>{if(isNew)$('fname').placeholder=slug($('ftitle').value)});
+$('new').onclick=()=>edit().catch(e=>message(e.message,true));
+$('refresh').onclick=()=>refresh().then(()=>message('')).catch(e=>message(e.message,true));
+$('reload').onclick=()=>api('/events/reload',{method:'POST'}).then(r=>r.json()).then(s=>{state=s;render();message('Reread events/.')}).catch(e=>message(e.message,true));
+$('stopaudio').onclick=()=>api('/audio/stop',{method:'POST'}).then(()=>{message('Audio stopped.');return refresh()}).catch(e=>message(e.message,true));
+refresh().catch(e=>message(e.message,true));
+setInterval(()=>{if(!$('editor').open)refresh().catch(()=>{})},15000);
+</script></body></html>

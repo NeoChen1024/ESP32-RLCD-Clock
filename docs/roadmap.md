@@ -17,14 +17,15 @@ English HTTP file manager and API manage versioned JSON config, secrets,
 the leap table and WAV/FLAC sounds. The device uses one active volume: SD
 while mounted, otherwise flash. Config uses the newest valid version there.
 POSIX TZ rules, NTP-server and audio-volume keys are applied, and a verified
-`time/leap-seconds.list` supplies TAI−UTC.
+`time/leap-seconds.list` supplies TAI−UTC. Scheduled [events](events.md) ring
+sounds by priority, feed the face's upcoming list, and are edited on the
+`/events` page.
 
 ## Remaining work
 
 | Area | Next work | Status |
 | --- | --- | --- |
 | Leap table presentation | Decide how the face marks an expired or missing leap table, and adjust the layout around the unused band between the GPS row and telemetry. | Open |
-| Events | The [events design](events.md) runs on hardware. Remaining: the `/events` web editor with a server-side preview of next occurrences. | Next |
 | RTC power and drift | Verify backup operation across a true power loss and measure RTC drift before considering calibration. The current test board has no RTC backup battery available. | Deferred until hardware is available |
 | Visual assets | Replace stock u8g2 fonts/text placeholders with a small shared font/icon asset set if the current face needs it. | Planned |
 | Validation and power | Add representative host↔target screenshot parity cases, injected sensor-failure coverage on hardware, low-battery presentation and power-behavior measurements. | Planned |

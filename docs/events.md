@@ -1,10 +1,9 @@
 # Events
 
-This is the agreed design for scheduled events. Events can ring an alarm,
-or only appear in the upcoming list on the face. The firmware
-scheduler is `firmware/main/events_mgr.c`; a web editor is planned (see
-the [roadmap](roadmap.md)).
-Playback is already in place (see [audio](audio.md)).
+Scheduled events ring an alarm, appear in the upcoming list on the face,
+or both. The firmware scheduler is `firmware/main/events_mgr.c`, and the
+`/events` page edits the files (see [web editor](#web-editor)). Playback
+is described in [audio](audio.md).
 
 ## Files
 
@@ -182,6 +181,35 @@ Snooze is out of scope for the first version.
   `write_failures`.
 - An invalid upload is refused with 422 and the reason, for example
   `invalid event: rule: never matches any date`.
+
+## Web editor
+
+The `/events` page (`firmware/main/events.html`, served by
+`firmware/main/http_events.c`) works on the active volume's `events/`:
+
+- The list shows each file with its next occurrence, sound and `due`, and
+  checkboxes that rewrite `armed` and `list`. Invalid files appear with the
+  reason and can be fixed in the JSON tab. Arming a file drops its `due`.
+- The editor has a form and a raw JSON tab. The form covers every field;
+  the sound list comes from the volume's `sounds/`. Keys the form does not
+  know are kept. Changing the rule, times, `once` or `armed` drops `due`, so
+  the device recomputes it.
+- While editing, the page sends the file to `POST /events/preview` and
+  shows the validation error, or the firings per day, the period and the
+  next five occurrences in device local time.
+- Saving is a `PUT /fs/<volume>/events/<name>.json`; a new event never
+  replaces an existing file name.
+
+| Endpoint | Purpose |
+| --- | --- |
+| `GET /events/list` | Volume, local time, scheduler state, and each file with its next occurrence or error |
+| `POST /events/preview` | Body: one event file. 422 with `error`, or the parsed flags, `period`, `per_day`, `due`, `expired` and up to five `next` entries (one for `once`); all-day events list days |
+| `POST /events/reload` | Reread `events/`; returns the list |
+
+These requests run on the `http_files` worker under the storage mutex. The
+preview uses the same `event_parse` and next-occurrence code as the
+scheduler. It ignores `armed`, and returns no occurrences while time is
+INVALID.
 
 ## Display
 

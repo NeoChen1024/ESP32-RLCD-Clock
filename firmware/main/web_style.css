@@ -11,6 +11,7 @@
   background: var(--paper);
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 body { margin: 0; }
 main { max-width: 960px; margin: 36px auto; padding: 0 20px; }
 header { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; }
@@ -56,6 +57,20 @@ footer { color: var(--muted); font-size: 13px; line-height: 1.6; margin: 24px 0 
 .preview img { display: block; width: min(100%,800px); height: auto; margin: 12px auto; border: 1px solid var(--border); image-rendering: pixelated; }
 .readout { display: flex; flex-wrap: wrap; gap: 12px 24px; font: 13px ui-monospace, monospace; }
 .readout span { color: var(--muted); }
+dialog.wide { width: min(820px,96vw); }
+.tabs { display: flex; gap: 6px; margin-bottom: 14px; }
+.tabs button[aria-selected="true"] { border-color: var(--accent); font-weight: 650; }
+.form > label, fieldset label { display: block; margin: 0 0 12px; font-size: 14px; color: var(--muted); }
+.form input:not([type=checkbox]):not([type=radio]), fieldset select { display: block; width: 100%; margin-top: 4px; padding: 8px 10px; border: 1px solid #b9cabd; border-radius: 6px; color: var(--ink); background: var(--panel); }
+fieldset { border: 1px solid var(--border); border-radius: 10px; padding: 12px 16px 4px; margin: 0 0 14px; }
+legend { font-weight: 650; padding: 0 6px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 0 12px; }
+.checks { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0 0 12px; }
+.checks label { display: inline-flex; gap: 6px; align-items: center; margin: 0; color: var(--ink); font-size: 15px; }
+.hint { font-size: 13px; margin: 0 0 10px; }
+.mono { font: 13px ui-monospace, monospace; overflow-wrap: anywhere; }
+.bad { color: #a32925; }
+.preview-box { white-space: pre-wrap; font: 13px ui-monospace, monospace; background: #fafcf9; border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; min-height: 48px; margin-top: 12px; }
 @media (max-width: 600px) {
   main { margin: 18px auto; }
   header { display: block; }

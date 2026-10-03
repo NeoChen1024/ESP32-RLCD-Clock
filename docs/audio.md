@@ -73,7 +73,7 @@ value.
 | --- | --- |
 | CLI | `audio play "<file>" [loop]`, `audio stop`, `audio volume [0-100\|reset]`, `audio status` |
 | HTTP | `GET /audio`; `POST /audio/play` `{"file", "loop"}`; `POST /audio/stop`; `POST /audio/volume` `{"level"}` or `{"reset": true}` |
-| Web | Play and Loop on sounds of the volume in use, and Stop audio, in the `/files` file manager |
+| Web | Play and Loop on sounds of the volume in use, and Stop audio, in the `/files` file manager; Stop audio on `/events` |
 
 These requests only queue work. A play is answered with 202, and open or
 decode errors then appear in `GET /audio` (`error`). The status reports the

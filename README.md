@@ -104,8 +104,9 @@ Until Wi-Fi is configured, use `wifi connect` on the serial console.
 
 ### HTTP (port 80)
 
-The homepage `/`, the file manager `/files`, `/status` and framebuffer
-snapshots are served directly. The file and audio APIs:
+The homepage `/`, the file manager `/files`, the event editor `/events`,
+`/status` and framebuffer snapshots are served directly. The file and
+audio APIs:
 
 ```sh
 curl http://<device>/status
@@ -120,6 +121,7 @@ curl -X POST -d '{"file":"alarm.flac","loop":true}' http://<device>/audio/play
 curl -X POST http://<device>/audio/stop
 curl -X POST -d '{"level":70}' http://<device>/audio/volume       # or {"reset":true}
 curl -X DELETE http://<device>/fs/sd/sounds/alarm.flac
+curl -X POST --data-binary @alarm.json http://<device>/events/preview  # next occurrences
 ```
 
 Endpoints are listed in [network](docs/network.md#http-endpoints). File
@@ -151,8 +153,8 @@ trusted LAN only.
 - **Firmware**: working — full UI ported to the panel and verified on
   hardware (time/sensors/telemetry all live), Wi-Fi + SNTP + HTTP +
   CLI bring-up complete, 1 Hz second-aligned refresh.
-- **Events**: scheduling, ringing, once events, buttons and the upcoming
-  list work on hardware; the web editor is next.
+- **Events**: scheduling, ringing, once events, the upcoming list and the
+  `/events` web editor work on hardware.
 - **Not yet**: leap-table status on the face, RTC drift calibration, custom icon fonts,
   low-battery visual polish —
   see [remaining work](docs/roadmap.md#remaining-work).
