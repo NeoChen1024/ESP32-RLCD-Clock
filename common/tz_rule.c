@@ -166,3 +166,28 @@ int tz_rule_offset_minutes(const tz_rule_t *r, int64_t unix_s, bool *dst)
     if (dst) *dst = in_dst;
     return (in_dst ? r->dst_east_s : r->std_east_s) / 60;
 }
+
+int64_t tz_rule_local_to_unix(const tz_rule_t *r, int64_t local_s, tz_local_kind_t *kind)
+{
+    int64_t as_std = local_s - r->std_east_s, as_dst = local_s - r->dst_east_s;
+    bool dst;
+    tz_rule_offset_minutes(r, as_std, &dst);
+    bool std_ok = !dst;
+    tz_rule_offset_minutes(r, as_dst, &dst);
+    bool dst_ok = r->has_dst && dst;
+    tz_local_kind_t k = std_ok && dst_ok && as_std != as_dst ? TZ_LOCAL_REPEATED
+                      : std_ok || dst_ok ? TZ_LOCAL_UNIQUE : TZ_LOCAL_SKIPPED;
+    if (kind) *kind = k;
+    if (k == TZ_LOCAL_REPEATED) return as_std < as_dst ? as_std : as_dst;
+    if (k == TZ_LOCAL_UNIQUE) return std_ok ? as_std : as_dst;
+    /* Skipped: the transition lies in (lo, hi]; find its first instant. */
+    int64_t lo = as_std < as_dst ? as_std : as_dst, hi = as_std < as_dst ? as_dst : as_std;
+    bool hi_dst;
+    tz_rule_offset_minutes(r, hi, &hi_dst);
+    while (hi - lo > 1) {
+        int64_t mid = lo + (hi - lo) / 2;
+        tz_rule_offset_minutes(r, mid, &dst);
+        if (dst == hi_dst) hi = mid; else lo = mid;
+    }
+    return hi;
+}

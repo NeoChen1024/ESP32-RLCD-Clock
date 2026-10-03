@@ -99,6 +99,11 @@ target_include_directories(test_wav_format PRIVATE ../common)
 target_compile_options(test_wav_format PRIVATE -UNDEBUG -Wall -Wextra -Werror)
 add_test(NAME wav_format COMMAND test_wav_format)
 
+add_executable(test_event_rule tests/test_event_rule.c ../common/event_rule.c ../common/tz_rule.c)
+target_include_directories(test_event_rule PRIVATE ../common)
+target_compile_options(test_event_rule PRIVATE -UNDEBUG -Wall -Wextra -Werror)
+add_test(NAME event_rule COMMAND test_event_rule)
+
 add_executable(test_storage_files tests/test_storage_files.c ../common/storage_files.c
   ../common/leap_table.c ../common/sha1.c ../common/wav_format.c ../common/audio_source.c)
 target_include_directories(test_storage_files PRIVATE ../contrib/dr_libs ../common)

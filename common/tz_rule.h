@@ -35,4 +35,10 @@ bool tz_rule_parse(const char *text, tz_rule_t *out);
 bool tz_rule_fixed(int east_minutes, tz_rule_t *out);
 /* Local offset in minutes east of UTC at unix_s; *dst may be NULL. */
 int tz_rule_offset_minutes(const tz_rule_t *rule, int64_t unix_s, bool *dst);
+
+typedef enum { TZ_LOCAL_UNIQUE = 0, TZ_LOCAL_SKIPPED, TZ_LOCAL_REPEATED } tz_local_kind_t;
+/* Unix time of a local wall time (seconds since 1970-01-01 local). A time
+ * skipped by a transition maps to the transition instant; a repeated time
+ * maps to its first pass. *kind may be NULL. */
+int64_t tz_rule_local_to_unix(const tz_rule_t *rule, int64_t local_s, tz_local_kind_t *kind);
 #endif
