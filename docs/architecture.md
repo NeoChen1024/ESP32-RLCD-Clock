@@ -9,7 +9,7 @@ detailed contract document:
 | [storage.md](storage.md) | Volumes, managed files, selection rules, config versions and cleanup, journal, HTTP file API |
 | [audio.md](audio.md) | WAV/FLAC formats, playback pipeline, loops, volume, control |
 | [network.md](network.md) | Wi-Fi modes, known-network secrets, HTTP endpoints |
-| [events.md](events.md) | Scheduled events and alarms (design; firmware scheduler in progress) |
+| [events.md](events.md) | Scheduled events and alarms: rules, priority, once events, upcoming list |
 | [hardware_notes.md](hardware_notes.md) | Wiring, panel behavior, RTC power boundary |
 
 Build and usage instructions are in the [README](../README.md). Remaining
@@ -27,6 +27,8 @@ from the same sources:
   state and SNTP policy), `rtc_clock`.
 - **Storage and audio:** `storage_files` (managed paths, validation,
   journal), `wav_format` and `audio_source` (WAV/FLAC decoding).
+- **Events:** `event_rule` (date rules, time patterns, next occurrences)
+  and `event_file` (event JSON, the upcoming list).
 - **Telemetry:** `sensor_health`.
 
 Platform glue fills `clock_model_t` through `time_model_now()`: the host
@@ -51,6 +53,7 @@ target exports are byte-comparable.
 | `httpd` | 5 | HTTP server; file transfers are handed to `http_files` |
 | `http_files` | 4 | Serialized file transfers, one in flight and one queued |
 | `rtc_writer` | 4 | RTC writes after SNTP, and the per-minute RTC cross-check |
+| `events` | 4 | Polls the buttons every 100 ms; once per wall-clock second fires due events, rewrites once events and refreshes the upcoming list ([events](events.md)) |
 | `tcpip_thread` | IDF | lwIP, SNTP and the DHCP option-42 capture; all `sntp_mgr` state changes run here |
 | default event loop | IDF | Wi-Fi state machine, scans and retries |
 | console | main | USB-Serial/JTAG REPL (`linenoise` in dumb mode) |
@@ -59,8 +62,8 @@ Boot order (`app_main`):
 
 1. NVS, Wi-Fi, SNTP, sensors (the shared I²C bus), RTC.
 2. The display task.
-3. Storage mount, then config, leap table and known networks.
-4. Audio, then HTTP.
+3. Storage mount, then config, leap table, known networks and events.
+4. Audio, the events task, then HTTP.
 5. The CLI.
 
 ## Shared state and locks
@@ -73,6 +76,9 @@ Boot order (`app_main`):
 - **Model spinlock:** guards the TZ rule and leap table. Short copies only;
   writers are config reloads and the CLI, readers are the display, HTTP and
   CLI.
+- **Events mutex:** guards the loaded event set and scheduler state. It is
+  always taken after the storage mutex, never before. The face's upcoming
+  list is a separate spinlock-guarded copy.
 - **Status snapshots:** Wi-Fi status is mutex-guarded. SNTP status is taken
   on `tcpip_thread`. Audio status is spinlock-guarded.
 
@@ -84,7 +90,8 @@ Boot order (`app_main`):
    - the Wi-Fi state, and the local offset from the TZ rule at that
      instant;
    - TAI−UTC from the leap table;
-   - SHTC3 and battery readings, each with its own validity flag.
+   - SHTC3 and battery readings, each with its own validity flag;
+   - the upcoming-event list from `events_mgr`.
 3. `render_faces` draws the face, masking time fields while the time state
    is INVALID.
 4. The ST7305 backend flushes the frame.

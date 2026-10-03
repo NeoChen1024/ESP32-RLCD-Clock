@@ -15,6 +15,7 @@
 #include "config_mgr.h"
 #include "audio_mgr.h"
 #include "leap_mgr.h"
+#include "events_mgr.h"
 #include "wifi_secrets.h"
 #include "rtc_mgr.h"
 #include "sensors.h"
@@ -270,6 +271,54 @@ static int cmd_leap(int argc, char **argv)
     return 0;
 }
 
+/* ---- events [list] | reload ---- */
+static void print_local(const char *label, int64_t unix_s)
+{
+    tz_rule_t rule;
+    model_tz_get(&rule, NULL);
+    time_t t = (time_t)(unix_s + (int64_t)tz_rule_offset_minutes(&rule, unix_s, NULL) * 60);
+    struct tm tm;
+    gmtime_r(&t, &tm);
+    printf("%s%04d-%02d-%02d %02d:%02d:%02d", label, tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday,
+           tm.tm_hour, tm.tm_min, tm.tm_sec);
+}
+
+static void print_event(const events_mgr_entry_t *entry, void *context)
+{
+    (void)context;
+    if (!entry->valid) { printf("  %-20s INVALID: %s\n", entry->name, entry->error); return; }
+    const event_t *e = &entry->event;
+    printf("  %-20s %-24s %s%s%s", entry->name, e->title, e->armed ? "" : "disarmed ",
+           e->once ? "once " : "", e->has_sound ? "sound " : "");
+    if (event_times_all_day(&e->times)) printf("all-day");
+    else if (entry->next_unix >= 0) print_local("next ", entry->next_unix);
+    else printf("no next");
+    printf(" (period %lu)\n", (unsigned long)e->period);
+}
+
+static int cmd_events(int argc, char **argv)
+{
+    if (argc > 2 || (argc == 2 && strcmp(argv[1], "list") && strcmp(argv[1], "reload"))) {
+        printf("usage: events [list] | reload\n"); return 1;
+    }
+    if (argc == 2 && !strcmp(argv[1], "reload")) {
+        if (!storage_lock(5000)) { printf("storage busy\n"); return 1; }
+        events_mgr_reload_locked();
+        storage_unlock();
+    }
+    events_mgr_status_t st;
+    events_mgr_status(&st);
+    printf("volume:  %s\nloaded:  %d valid, %d invalid%s\nrunning: %s\n", st.volume[0] ? st.volume : "none",
+           st.loaded, st.invalid, st.ignored ? " (some files ignored)" : "",
+           st.running ? "yes" : "no (time INVALID)");
+    printf("ringing: %s\n", st.ringing ? st.ringing_title : "no");
+    if (st.last_fired_unix) { print_local("last fired:      ", st.last_fired_unix); printf("  %s\n", st.last_fired); }
+    if (st.last_suppressed_unix) { print_local("last suppressed: ", st.last_suppressed_unix); printf("  %s\n", st.last_suppressed); }
+    if (st.write_failures) printf("write failures: %lu (%s)\n", (unsigned long)st.write_failures, st.last_write_error);
+    events_mgr_foreach(print_event, NULL);
+    return 0;
+}
+
 /* ---- audio play <file> [loop] | stop | volume [0-100|reset] | status ---- */
 static int cmd_audio(int argc, char **argv)
 {
@@ -444,6 +493,9 @@ static void register_cmds(void)
         { .command = "leap", .help = "TAI-UTC table from time/leap-seconds.list: status | reload",
           .hint = "[status] | reload",
           .func = cmd_leap },
+        { .command = "events", .help = "scheduled events from events/: list | reload",
+          .hint = "[list] | reload",
+          .func = cmd_events },
         { .command = "audio", .help = "WAV/FLAC playback from the active volume: play <sounds file> [loop] | stop | volume [0-100|reset] | status",
           .hint = "play \"<file>\" [loop] | stop | volume [0-100|reset] | status",
           .func = cmd_audio },

@@ -90,7 +90,9 @@ host/build/rlcd_host --png out.png  # headless; also --pbm / --bmp
   private `.rlcd-txn` journal is recovered under the storage lock; ordinary
   mounts must never auto-format either volume.
 - Time state is INVALID, TRUSTED or RTC_HOLD (`common/clock_health`). It is
-  the only input to display masking and event scheduling.
+  the only input to display masking and event scheduling. `events_mgr`
+  takes its own mutex only after the storage mutex, and never calls into
+  storage while holding it.
   - Wall time outside [build, build + 10 years] is INVALID, and SNTP
     results outside that window are rejected before they set the clock.
   - An RTC boot needs the oscillator-stop flag clear, a valid calendar, the

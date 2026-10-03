@@ -11,6 +11,8 @@
 #include "display.h"
 #include "model.h"
 #include "http_audio.h"
+#include "events_mgr.h"
+#include "cJSON.h"
 #include "wifi_mgr.h"
 
 static const char *TAG = "http_srv";
@@ -82,9 +84,44 @@ static esp_err_t handler_snapshot_bmp(httpd_req_t *req)
 
 /* ---- /status: JSON ---- */
 
+static void soonest(const events_mgr_entry_t *entry, void *context)
+{
+    events_mgr_entry_t *best = context;
+    if (entry->valid && entry->event.armed && entry->next_unix >= 0 &&
+        (best->next_unix < 0 || entry->next_unix < best->next_unix)) *best = *entry;
+}
+
+/* Titles are arbitrary printable ASCII, so this part is built with cJSON. */
+static int events_status_json(char *out, size_t size)
+{
+    static events_mgr_entry_t next;   /* httpd handlers run on one task */
+    events_mgr_status_t st;
+    events_mgr_status(&st);
+    next.next_unix = -1;
+    events_mgr_foreach(soonest, &next);
+    cJSON *j = cJSON_CreateObject();
+    cJSON_AddStringToObject(j, "volume", st.volume);
+    cJSON_AddNumberToObject(j, "loaded", st.loaded);
+    cJSON_AddNumberToObject(j, "invalid", st.invalid);
+    cJSON_AddBoolToObject(j, "running", st.running);
+    if (st.ringing) cJSON_AddStringToObject(j, "ringing", st.ringing_title);
+    else cJSON_AddNullToObject(j, "ringing");
+    if (next.next_unix >= 0) {
+        cJSON *n = cJSON_AddObjectToObject(j, "next");
+        cJSON_AddStringToObject(n, "title", next.event.title);
+        cJSON_AddNumberToObject(n, "unix", (double)next.next_unix);
+    } else {
+        cJSON_AddNullToObject(j, "next");
+    }
+    cJSON_AddNumberToObject(j, "write_failures", st.write_failures);
+    int n = cJSON_PrintPreallocated(j, out, (int)size, false) ? (int)strlen(out) : snprintf(out, size, "null");
+    cJSON_Delete(j);
+    return n;
+}
+
 static esp_err_t handler_status(httpd_req_t *req)
 {
-    char body[1536];
+    static char body[2048];   /* httpd handlers run on one task */
     int n = 0;
 
     wifi_mgr_status_t w = wifi_mgr_status();
@@ -141,6 +178,8 @@ static esp_err_t handler_status(httpd_req_t *req)
                       "\"updated_unix\":null,\"expires_unix\":null,\"expired\":null},");
     n += snprintf(body + n, sizeof body - (size_t)n, "\"audio\":");
     n += http_audio_status_json(body + n, sizeof body - (size_t)n);
+    n += snprintf(body + n, sizeof body - (size_t)n, ",\"events\":");
+    n += events_status_json(body + n, sizeof body - (size_t)n);
     n += snprintf(body + n, sizeof body - (size_t)n, ",");
     n += snprintf(body + n, sizeof body - (size_t)n, "\"display_frames\":%lu}",
                   (unsigned long)display_frame_count());

@@ -24,7 +24,7 @@ POSIX TZ rules, NTP-server and audio-volume keys are applied, and a verified
 | Area | Next work | Status |
 | --- | --- | --- |
 | Leap table presentation | Decide how the face marks an expired or missing leap table, and adjust the layout around the unused band between the GPS row and telemetry. | Open |
-| Events | Implement the agreed [events design](events.md): per-file `events/` rules, ringing and display-only events, upcoming list on the face, button dismissal. | Next |
+| Events | The [events design](events.md) runs on hardware. Remaining: the `/events` web editor with a server-side preview of next occurrences. | Next |
 | RTC power and drift | Verify backup operation across a true power loss and measure RTC drift before considering calibration. The current test board has no RTC backup battery available. | Deferred until hardware is available |
 | Visual assets | Replace stock u8g2 fonts/text placeholders with a small shared font/icon asset set if the current face needs it. | Planned |
 | Validation and power | Add representative host↔target screenshot parity cases, injected sensor-failure coverage on hardware, low-battery presentation and power-behavior measurements. | Planned |

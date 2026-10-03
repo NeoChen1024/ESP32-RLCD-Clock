@@ -1,10 +1,9 @@
 # Events
 
 This is the agreed design for scheduled events. Events can ring an alarm,
-or only appear in the upcoming list on the face. Rule evaluation, file
-validation and the face's upcoming list are implemented in `common/` and the
-host simulator; the firmware scheduler, buttons and web editor are in
-progress (see the [roadmap](roadmap.md)).
+or only appear in the upcoming list on the face. The firmware
+scheduler is `firmware/main/events_mgr.c`; a web editor is planned (see
+the [roadmap](roadmap.md)).
 Playback is already in place (see [audio](audio.md)).
 
 ## Files
@@ -164,11 +163,25 @@ alarm wins over an hourly chime at the same second.
 
 Ringing stops with:
 
-- either board button: BOOT (GPIO0) or GPIO18, both active low;
+- either board button: BOOT (GPIO0) or KEY (GPIO18), both active low;
 - `audio stop` on the CLI;
 - `POST /audio/stop` over HTTP.
 
+The buttons and Stop end any playback, not only events. An event
+interrupts playback the user started; a user Play replaces a ringing event.
 Snooze is out of scope for the first version.
+
+## Diagnostics
+
+- `events` (CLI) lists each file with its title, flags, next occurrence and
+  period, invalid files with the reason, the ringing event, the last fired
+  and last suppressed event, and write failures. `events reload` rereads
+  the directory.
+- `GET /status` has an `events` object: volume, `loaded`, `invalid`,
+  `running` (false while time is INVALID), `ringing`, the `next` event and
+  `write_failures`.
+- An invalid upload is refused with 422 and the reason, for example
+  `invalid event: rule: never matches any date`.
 
 ## Display
 

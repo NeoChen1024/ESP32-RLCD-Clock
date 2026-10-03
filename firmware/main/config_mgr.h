@@ -19,9 +19,9 @@ typedef struct {
  * applies. */
 bool config_mgr_file_valid(const char *path);
 /* Boot or explicit reload; these functions acquire the storage mutex.
- * A reload also reselects the leap-seconds.list table (leap_mgr.h) and the
- * known Wi-Fi networks (wifi_secrets.h), so volume mount changes refresh
- * all three. */
+ * A reload also reselects the leap-seconds.list table (leap_mgr.h), the
+ * known Wi-Fi networks (wifi_secrets.h) and the events (events_mgr.h), so
+ * volume mount changes refresh all of them. */
 void config_mgr_start(void);
 bool config_mgr_started(void);
 bool config_mgr_reload(void);

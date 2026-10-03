@@ -35,7 +35,13 @@ static const char *TAG = "audio";
 #define WRITE_CHUNK  4096
 
 typedef enum { CMD_PLAY, CMD_STOP } cmd_op_t;
-typedef struct { cmd_op_t op; bool loop; char relative[STORAGE_REL_MAX]; } cmd_t;
+typedef struct {
+    cmd_op_t op;
+    bool loop;
+    int8_t volume;              /* -1: normal volume */
+    uint32_t owner;
+    char relative[STORAGE_REL_MAX];
+} cmd_t;
 
 static esp_codec_dev_handle_t s_dev;
 static QueueHandle_t s_cmd;
@@ -55,6 +61,18 @@ static uint32_t s_byte_rate;
 static uint64_t s_bytes_written;
 static volatile bool s_writer_active, s_stop_writer, s_reader_done;
 static int s_config_volume = AUDIO_DEFAULT_VOLUME;
+static int s_cli_volume = -1, s_play_volume = -1;
+/* Requests queued but not yet taken by the reader, and the newest owner. */
+static int s_pending;
+static uint32_t s_requested_owner;
+
+/* Caller holds s_mux. A per-playback volume wins over the CLI value, which
+ * wins over config. */
+static void update_volume_locked(void)
+{
+    s_status.volume_override = s_cli_volume >= 0;
+    s_status.volume = s_play_volume >= 0 ? s_play_volume : s_cli_volume >= 0 ? s_cli_volume : s_config_volume;
+}
 
 static void set_error(const char *text)
 {
@@ -113,6 +131,9 @@ static void writer_task(void *arg)
         }
         taskENTER_CRITICAL(&s_mux);
         s_status.state = AUDIO_IDLE;
+        s_status.owner = AUDIO_OWNER_NONE;
+        s_play_volume = -1;
+        update_volume_locked();
         taskEXIT_CRITICAL(&s_mux);
         s_writer_active = false;
         xSemaphoreGive(s_writer_idle);
@@ -208,6 +229,9 @@ static bool open_file(const cmd_t *c)
             s_status.duration_ms = duration_ms;
             /* A file at least as long as the limit plays once, uncut. */
             s_status.loop = c->loop && duration_ms < AUDIO_LOOP_LIMIT_MS;
+            s_status.owner = c->owner;
+            s_play_volume = c->volume;
+            update_volume_locked();
             s_bytes_written = 0;
             taskEXIT_CRITICAL(&s_mux);
             ok = true;
@@ -236,7 +260,16 @@ static void reader_task(void *arg)
             stop_writer();
             if (reading) finish_file();
             reading = false;
-            if (c.op == CMD_PLAY && open_file(&c)) {
+            bool opened = c.op == CMD_PLAY && open_file(&c);
+            taskENTER_CRITICAL(&s_mux);
+            if (!opened) {
+                s_status.owner = AUDIO_OWNER_NONE;
+                s_play_volume = -1;
+                update_volume_locked();
+            }
+            s_pending--;
+            taskEXIT_CRITICAL(&s_mux);
+            if (opened) {
                 budget = s_status.loop ? (uint64_t)AUDIO_LOOP_LIMIT_MS / 1000 * s_src.sample_rate : UINT64_MAX;
                 ESP_LOGI(TAG, "playing %s/%s (%s %u-bit, %u Hz, %u ch%s)", s_status.volume_name, c.relative,
                          s_status.format, s_src.source_bits, (unsigned)s_src.sample_rate,
@@ -324,7 +357,7 @@ bool audio_mgr_start(void)
     s_writer_idle = xSemaphoreCreateBinary();
     if (!s_stream || !s_read_buf || !s_cmd || !s_writer_idle) { ESP_LOGE(TAG, "out of memory"); return false; }
     taskENTER_CRITICAL(&s_mux);
-    if (!s_status.volume_override) s_status.volume = s_config_volume;
+    update_volume_locked();
     taskEXIT_CRITICAL(&s_mux);
     /* The writer feeds DMA, so it outranks the reader and the display. */
     if (xTaskCreate(writer_task, "audio_out", 4096, NULL, 7, &s_writer) != pdPASS ||
@@ -334,20 +367,49 @@ bool audio_mgr_start(void)
     return true;
 }
 
+static bool enqueue(const cmd_t *c, TickType_t wait)
+{
+    taskENTER_CRITICAL(&s_mux);
+    uint32_t previous = s_requested_owner;
+    s_pending++;
+    s_requested_owner = c->op == CMD_PLAY ? c->owner : AUDIO_OWNER_NONE;
+    taskEXIT_CRITICAL(&s_mux);
+    if (xQueueSend(s_cmd, c, wait) == pdTRUE) return true;
+    taskENTER_CRITICAL(&s_mux);
+    s_pending--;
+    s_requested_owner = previous;
+    taskEXIT_CRITICAL(&s_mux);
+    return false;
+}
+
+bool audio_mgr_play_as(const char *relative, bool loop, int volume, uint32_t owner)
+{
+    if (!s_status.available || !relative || volume < -1 || volume > 100 ||
+        strncmp(relative, "sounds/", 7) || !storage_file_allowed(relative)) return false;
+    cmd_t c = { .op = CMD_PLAY, .loop = loop, .volume = (int8_t)volume, .owner = owner };
+    snprintf(c.relative, sizeof c.relative, "%s", relative);
+    return enqueue(&c, 0);
+}
+
 bool audio_mgr_play(const char *relative, bool loop)
 {
-    if (!s_status.available || !relative ||
-        strncmp(relative, "sounds/", 7) || !storage_file_allowed(relative)) return false;
-    cmd_t c = { .op = CMD_PLAY, .loop = loop };
-    snprintf(c.relative, sizeof c.relative, "%s", relative);
-    return xQueueSend(s_cmd, &c, 0) == pdTRUE;
+    return audio_mgr_play_as(relative, loop, -1, AUDIO_OWNER_USER);
+}
+
+uint32_t audio_mgr_owner(void)
+{
+    taskENTER_CRITICAL(&s_mux);
+    uint32_t owner = s_pending ? s_requested_owner
+                   : s_status.state == AUDIO_PLAYING ? s_status.owner : AUDIO_OWNER_NONE;
+    taskEXIT_CRITICAL(&s_mux);
+    return owner;
 }
 
 void audio_mgr_stop(void)
 {
     if (!s_status.available) return;
-    cmd_t c = { .op = CMD_STOP };
-    xQueueSend(s_cmd, &c, pdMS_TO_TICKS(100));
+    cmd_t c = { .op = CMD_STOP, .volume = -1 };
+    enqueue(&c, pdMS_TO_TICKS(100));
 }
 
 static int clamp_volume(int volume) { return volume < 0 ? 0 : volume > 100 ? 100 : volume; }
@@ -356,23 +418,26 @@ void audio_mgr_set_config_volume(int volume)
 {
     taskENTER_CRITICAL(&s_mux);
     s_config_volume = clamp_volume(volume);
-    if (!s_status.volume_override) s_status.volume = s_config_volume;
+    update_volume_locked();
     taskEXIT_CRITICAL(&s_mux);
 }
 
+/* An explicit CLI change also replaces a per-playback event volume. */
 void audio_mgr_set_volume(int volume)
 {
     taskENTER_CRITICAL(&s_mux);
-    s_status.volume = clamp_volume(volume);
-    s_status.volume_override = true;
+    s_cli_volume = clamp_volume(volume);
+    s_play_volume = -1;
+    update_volume_locked();
     taskEXIT_CRITICAL(&s_mux);
 }
 
 void audio_mgr_reset_volume(void)
 {
     taskENTER_CRITICAL(&s_mux);
-    s_status.volume_override = false;
-    s_status.volume = s_config_volume;
+    s_cli_volume = -1;
+    s_play_volume = -1;
+    update_volume_locked();
     taskEXIT_CRITICAL(&s_mux);
 }
 

@@ -61,9 +61,11 @@ library's −50…0 dB curve, which made mid-range settings very quiet.
 `esp_codec_dev` then subtracts about 2.4 dB of PA-gain compensation (6 dB PA
 gain, 3.3 V DAC into a 5 V PA), so 100 sets the DAC to about −2.4 dB.
 
-The effective volume is the RAM-only CLI or HTTP override if one is set,
-otherwise the config's `audio_volume` (default 80). `audio volume reset`
-returns to the config value.
+The effective volume is an event's own `sound.volume` while that event
+plays, else the RAM-only CLI or HTTP override if one is set, otherwise the
+config's `audio_volume` (default 80). Setting the volume during an event
+replaces the event's value. `audio volume reset` returns to the config
+value.
 
 ## Control
 
@@ -79,5 +81,7 @@ file, format, bit depth, sample rate, channels, loop state, position,
 elapsed time, duration, volume and its source, and the underrun count. Like
 the rest of the LAN API, these endpoints are unauthenticated.
 
-Scheduled playback is specified in [events](events.md); it is not
-implemented yet.
+Scheduled playback is described in [events](events.md#priority). Every
+playback records its owner: the user (CLI, HTTP, web) or an event. An event
+interrupts user playback, a user Play replaces a ringing event, and Stop or
+either board button ends any playback.

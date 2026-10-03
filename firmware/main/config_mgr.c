@@ -1,5 +1,6 @@
 #include "config_mgr.h"
 #include "leap_mgr.h"
+#include "events_mgr.h"
 #include "audio_mgr.h"
 #include "wifi_secrets.h"
 #include "model.h"
@@ -104,6 +105,7 @@ bool config_mgr_reload_locked(void)
                   volume ? volume : "any volume");
     leap_mgr_reload_locked();
     wifi_secrets_reload_locked();
+    events_mgr_reload_locked();
     return next.found;
 }
 int config_mgr_cleanup_locked(const char *volume, bool apply, char kept[STORAGE_REL_MAX],

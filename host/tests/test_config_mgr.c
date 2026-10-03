@@ -16,7 +16,7 @@
 static char sd[] = "./cfg-sd-XXXXXX", flash[] = "./cfg-f-XXXXXX";
 static bool sd_mounted = true, flash_mounted = true;
 static char effective_tz[TZ_RULE_TEXT_MAX];
-static unsigned leap_reloads;
+static unsigned leap_reloads, events_reloads;
 static char effective_ntp[64];
 const char *storage_root(const char *v) { return !strcmp(v,"sd") ? sd : flash; }
 bool storage_mounted_locked(const char *v) { return !strcmp(v,"sd") ? sd_mounted : flash_mounted; }
@@ -26,6 +26,7 @@ void storage_unlock(void) {}
 void model_tz_set_config(const tz_rule_t *rule) { snprintf(effective_tz,sizeof effective_tz,"%s",rule?rule->text:MODEL_TZ_DEFAULT); }
 bool leap_mgr_reload_locked(void) { ++leap_reloads; return false; }
 bool wifi_secrets_reload_locked(void) { return false; }
+void events_mgr_reload_locked(void) { ++events_reloads; }
 static int effective_volume = -1;
 void audio_mgr_set_config_volume(int volume) { effective_volume = volume; }
 static void collect(const char *relative, void *context) { strcat(context, relative); strcat(context, ";"); }
@@ -55,7 +56,7 @@ int main(void)
     config_mgr_start();
     selection("sd","config/20260923T080000000Z.json","<+01>-1","");
     assert(effective_volume == AUDIO_DEFAULT_VOLUME);
-    assert(leap_reloads==1);
+    assert(leap_reloads==1 && events_reloads==1);
     put(sd,"20260923T110000000Z.json","{\"ntp_server\":\"pool.ntp.org\",\"tz_offset_minutes\":-300}");
     assert(config_mgr_reload());
     selection("sd","config/20260923T110000000Z.json","<-05>5","pool.ntp.org");

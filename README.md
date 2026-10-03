@@ -17,11 +17,12 @@ common/                                              shared pure-C render, clock
   time_model.{h,c} render_faces.{h,c} frame_export.{h,c} display_geometry.h
   clock_health.{h,c} sensor_health.{h,c} storage_files.{h,c}
   tz_rule leap_table sha1 wav_format audio_source (WAV/FLAC decoding)
+  event_rule event_file (scheduled events and the upcoming list)
 host/                                                host-first simulator (SDL3 + u8g2)
   src/    host platform code only: main, host_time glue, SDL3 backend
-  tests/  thirteen host tests, including sensor freshness, RTC policy, TZ/leap parsing, WAV/FLAC decoding, Wi-Fi secrets and config selection
+  tests/  fifteen host tests, including sensor freshness, RTC policy, TZ/leap parsing, event rules, WAV/FLAC decoding, Wi-Fi secrets and config selection
 firmware/                                            ESP-IDF v6.0.2 target firmware
-  main/       app, CLI, Wi-Fi/SNTP/HTTP, storage/config, display, sensors, audio
+  main/       app, CLI, Wi-Fi/SNTP/HTTP, storage/config, display, sensors, audio, events
   components/ u8g2 (submodule) + u8g2_st7305 SPI backend
 u8g2/                                                u8g2 submodule (drawing engine)
 contrib/dr_libs/                                     dr_libs submodule (dr_flac FLAC decoder)
@@ -79,6 +80,8 @@ button and `POST /fs/copy` copy files between the volumes.
   volume ([storage](docs/storage.md#configuration-versions)).
 - **Optional leap table:** an IERS `leap-seconds.list` as
   `time/leap-seconds.list` ([time](docs/time.md#time-scales)).
+- **Optional events:** alarms and reminders as `events/<name>.json`
+  ([events](docs/events.md)).
 
 Real `config.json`, `wifi.json`, `config/` and `secrets/` are git-ignored.
 Until Wi-Fi is configured, use `wifi connect` on the serial console.
@@ -94,6 +97,7 @@ Until Wi-Fi is configured, use `wifi connect` on the serial console.
 | `leap [status] \| reload` | [Leap table](docs/time.md#time-scales) |
 | `config [status] \| reload \| cleanup [sd\|flash] [confirm]` | [Config versions](docs/storage.md#configuration-versions) |
 | `audio play "<file>" [loop] \| stop \| volume [0-100\|reset] \| status` | [Playback](docs/audio.md) from the active volume |
+| `events [list] \| reload` | [Scheduled events](docs/events.md): next occurrences, invalid files, ringing state |
 | `sd status \| mount \| unmount \| ls \| cat \| test \| format` | SD card (`format` erases it; unmount before removal) |
 | `flash status \| mount \| init` | Internal FAT |
 | `sensor`, `http` | Telemetry readout, HTTP endpoints |
@@ -143,11 +147,12 @@ trusted LAN only.
 
 - **Host simulator**: working — single face renders all time-scale fields
   from the system clock, sync/Wi-Fi/battery states exercisable from the
-  keyboard, headless PBM/BMP/PNG export, 15 Hz frame cap, thirteen CTest targets.
+  keyboard, headless PBM/BMP/PNG export, 15 Hz frame cap, fifteen CTest targets.
 - **Firmware**: working — full UI ported to the panel and verified on
   hardware (time/sensors/telemetry all live), Wi-Fi + SNTP + HTTP +
   CLI bring-up complete, 1 Hz second-aligned refresh.
-- **Not yet**: scheduled events ([design](docs/events.md)),
-  leap-table status on the face, RTC drift calibration, custom icon fonts,
+- **Events**: scheduling, ringing, once events, buttons and the upcoming
+  list work on hardware; the web editor is next.
+- **Not yet**: leap-table status on the face, RTC drift calibration, custom icon fonts,
   low-battery visual polish —
   see [remaining work](docs/roadmap.md#remaining-work).

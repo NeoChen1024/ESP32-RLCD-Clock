@@ -22,6 +22,7 @@ typedef struct {
     audio_state_t state;
     int volume;                 /* 0..100, effective */
     bool volume_override;       /* CLI value in effect instead of config */
+    uint32_t owner;             /* AUDIO_OWNER_* of the current playback */
     char volume_name[8];
     char relative[STORAGE_REL_MAX];
     char format[6];             /* "WAV" or "FLAC" */
@@ -47,6 +48,16 @@ bool audio_mgr_start(void);
  * request is malformed or the queue is full; open and format errors are
  * reported through last_error. */
 bool audio_mgr_play(const char *relative, bool loop);
+/* Who started the queued or current playback: nobody, the user (CLI, HTTP),
+ * or an event ring id (AUDIO_OWNER_EVENT and above, chosen by events_mgr). */
+#define AUDIO_OWNER_NONE  0u
+#define AUDIO_OWNER_USER  1u
+#define AUDIO_OWNER_EVENT 2u
+/* audio_mgr_play for a given owner. volume 0..100 applies to this playback
+ * only (until a CLI volume change); -1 keeps the normal volume. */
+bool audio_mgr_play_as(const char *relative, bool loop, int volume, uint32_t owner);
+/* Owner of the newest queued request, else of the current playback. */
+uint32_t audio_mgr_owner(void);
 void audio_mgr_stop(void);
 /* Volume 0..100: 0 mutes, 1..100 map linearly to -40..0 dB before the
  * PA-gain compensation. The config value applies unless a RAM-only CLI

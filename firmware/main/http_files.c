@@ -3,6 +3,7 @@
 #include "storage_files.h"
 #include "config_mgr.h"
 #include "event_file.h"
+#include "events_mgr.h"
 #include "leap_mgr.h"
 #include "model.h"
 #include "wifi_secrets.h"
@@ -275,6 +276,7 @@ static esp_err_t commit_staged(httpd_req_t *req, const char *volume, const char 
     if (!strncmp(relative, "config/", 7)) config_mgr_reload_locked();
     if (!strncmp(relative, "time/", 5)) leap_mgr_reload_locked();
     if (!strncmp(relative, "secrets/", 8)) wifi_secrets_reload_locked();
+    if (!strncmp(relative, "events/", 7)) events_mgr_reload_locked();
     return success(req);
 }
 
@@ -447,6 +449,7 @@ static esp_err_t perform(httpd_req_t *req)
         if (!strncmp(relative, "config/", 7)) config_mgr_reload_locked();
         if (!strncmp(relative, "time/", 5)) leap_mgr_reload_locked();
         if (!strncmp(relative, "secrets/", 8)) wifi_secrets_reload_locked();
+        if (!strncmp(relative, "events/", 7)) events_mgr_reload_locked();
         return success(req);
     }
     return error(req, "405 Method Not Allowed", "unsupported method");

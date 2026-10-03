@@ -4,6 +4,7 @@
 #include "config_mgr.h"
 #include "audio_mgr.h"
 #include "display.h"
+#include "events_mgr.h"
 #include "esp_event.h"
 #include "esp_log.h"
 #include "esp_netif.h"
@@ -58,11 +59,14 @@ void app_main(void)
     if (!audio_mgr_start()) {
         ESP_LOGW(TAG, "audio unavailable");
     }
+    if (!events_mgr_start()) {
+        ESP_LOGE(TAG, "events_mgr_start failed");
+    }
 
     if (!http_srv_start()) {
         ESP_LOGE(TAG, "http_srv_start failed");
     }
 
-    ESP_LOGI(TAG, "ready — type `help` (commands: wifi, ntp, rtc, tz, leap, config, audio, sensor, sd, flash, http)");
+    ESP_LOGI(TAG, "ready — type `help` (commands: wifi, ntp, rtc, tz, leap, config, events, audio, sensor, sd, flash, http)");
     cli_start();   /* blocks forever: REPL on USB-Serial/JTAG */
 }

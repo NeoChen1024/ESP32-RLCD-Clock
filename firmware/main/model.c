@@ -10,6 +10,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "sensor_health.h"
+#include "events_mgr.h"
 #include "sensors.h"
 #include "sntp_mgr.h"
 #include "wifi_mgr.h"
@@ -128,6 +129,7 @@ void time_model_now(clock_model_t *m)
     m->tz_offset_min = tz_rule_offset_minutes(&rule, unix_s, NULL);
     m->tai_minus_utc_s = model_tai_minus_utc(unix_s);
 
+    m->event_count = (uint8_t)events_mgr_upcoming(m->events);
     m->ntp_age_s = s.ntp_age_s;
     m->wifi_rssi_dbm = w.rssi_dbm;
 

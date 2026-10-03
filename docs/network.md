@@ -65,7 +65,7 @@ LAN.
 | Endpoint | Purpose |
 | --- | --- |
 | `GET /` | Homepage with live state |
-| `GET /status` | JSON: Wi-Fi, SNTP and time state, TZ, leap table, audio, display frames |
+| `GET /status` | JSON: Wi-Fi, SNTP and time state, TZ, leap table, audio, [events](events.md#diagnostics), display frames |
 | `GET /snapshot.pbm`, `/snapshot.bmp` | Current framebuffer through the shared `frame_export` encoder (byte-comparable with the host) |
 | `GET /files` | File manager page |
 | `/fs/...` | File API ([storage](storage.md#http-file-api)) |
