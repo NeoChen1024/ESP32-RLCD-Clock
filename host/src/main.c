@@ -1,14 +1,18 @@
+#define _DEFAULT_SOURCE
 #include "sdl3_backend.h"
+#include "event_file.h"
 #include "time_model.h"
 #include "render_faces.h"
 #include "u8g2.h"
 
 #include <SDL3/SDL.h>
+#include <dirent.h>
 #include <errno.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #define FRAME_HZ 15
 #define FRAME_MS (1000 / FRAME_HZ)   /* ~66 ms */
@@ -23,8 +27,86 @@ static void usage(FILE *out, const char *program)
 {
     fprintf(out,
             "Usage: %s [--scale N] [--pbm PATH] [--bmp PATH] [--png PATH]\n"
-            "       %s --help\n",
+            "          [--events DIR] [--tz RULE] [--at YYYY-MM-DDTHH:MM:SS]\n"
+            "       %s --help\n"
+            "--events reads <name>.json event files from DIR into the upcoming list.\n"
+            "--tz sets a POSIX TZ rule instead of the system zone; --at starts the\n"
+            "clock at that local time.\n",
             program, program);
+}
+
+/* Simulated platform state layered over the host clock. */
+typedef struct {
+    bool have_tz;
+    tz_rule_t tz;
+    int64_t clock_offset_ms;
+    const char *events_dir;
+    int event_count;
+    event_t events[EVENTS_MAX];
+} sim_world_t;
+
+static int compare_names(const void *a, const void *b)
+{
+    return strcmp(*(char *const *)a, *(char *const *)b);
+}
+
+/* Load DIR/<name>.json in name order, like the firmware; report invalid files. */
+static void load_events(sim_world_t *w)
+{
+    w->event_count = 0;
+    DIR *dir = opendir(w->events_dir);
+    if (!dir) { fprintf(stderr, "events: cannot open %s\n", w->events_dir); return; }
+    char *names[256];
+    int n = 0;
+    struct dirent *entry;
+    while ((entry = readdir(dir)) && n < 256) {
+        size_t len = strlen(entry->d_name);
+        if (len > 5 && !strcmp(entry->d_name + len - 5, ".json")) names[n++] = strdup(entry->d_name);
+    }
+    closedir(dir);
+    qsort(names, (size_t)n, sizeof names[0], compare_names);
+    for (int i = 0; i < n; ++i) {
+        char path[1024], err[EVENT_ERROR_MAX];
+        snprintf(path, sizeof path, "%s/%s", w->events_dir, names[i]);
+        if (w->event_count == EVENTS_MAX) fprintf(stderr, "events: %s ignored (limit %d)\n", names[i], EVENTS_MAX);
+        else if (event_file_load(path, &w->events[w->event_count], err)) ++w->event_count;
+        else fprintf(stderr, "events: %s: %s\n", names[i], err);
+        free(names[i]);
+    }
+    fprintf(stderr, "events: %d loaded from %s\n", w->event_count, w->events_dir);
+}
+
+static void apply_world(clock_model_t *m, const sim_world_t *w)
+{
+    m->unix_ms += w->clock_offset_ms;
+    int64_t unix_s = m->unix_ms / 1000;
+    tz_rule_t tz = w->tz;
+    if (w->have_tz) m->tz_offset_min = tz_rule_offset_minutes(&w->tz, unix_s, NULL);
+    else tz_rule_fixed(m->tz_offset_min, &tz);
+    m->event_count = (uint8_t)event_upcoming(w->events, w->event_count, &tz, unix_s,
+                                             m->events, FACE_EVENTS_MAX);
+}
+
+/* --at: local wall time in the --tz rule (else the system offset). */
+static bool parse_at(const char *text, sim_world_t *w)
+{
+    int y, mo, d, h, mi, s;
+    char tail;
+    if (sscanf(text, "%4d-%2d-%2dT%2d:%2d:%2d%c", &y, &mo, &d, &h, &mi, &s, &tail) != 6) return false;
+    struct tm tm = {.tm_year = y - 1900, .tm_mon = mo - 1, .tm_mday = d,
+                    .tm_hour = h, .tm_min = mi, .tm_sec = s};
+    int64_t local = (int64_t)timegm(&tm);
+    int64_t unix_s;
+    if (w->have_tz) {
+        unix_s = tz_rule_local_to_unix(&w->tz, local, NULL);
+    } else {
+        tm.tm_isdst = -1;
+        unix_s = (int64_t)mktime(&tm);
+    }
+    struct timespec now;
+    clock_gettime(CLOCK_REALTIME, &now);
+    w->clock_offset_ms = unix_s * 1000 - ((int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000);
+    return true;
 }
 
 static bool parse_scale(const char *text, int *scale)
@@ -73,6 +155,8 @@ int main(int argc, char **argv)
     const char *pbm_path = NULL;
     const char *bmp_path = NULL;
     const char *png_path = NULL;
+    const char *at = NULL;
+    static sim_world_t world;
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--help") == 0) {
             usage(stdout, argv[0]);
@@ -100,12 +184,37 @@ int main(int argc, char **argv)
                 return 2;
             }
             png_path = argv[++i];
+        } else if (strcmp(argv[i], "--events") == 0) {
+            if (i + 1 >= argc) {
+                fprintf(stderr, "--events expects a directory\n");
+                return 2;
+            }
+            world.events_dir = argv[++i];
+        } else if (strcmp(argv[i], "--tz") == 0) {
+            if (i + 1 >= argc || !tz_rule_parse(argv[i + 1], &world.tz)) {
+                fprintf(stderr, "--tz expects a POSIX TZ rule such as CST-8\n");
+                return 2;
+            }
+            world.have_tz = true;
+            ++i;
+        } else if (strcmp(argv[i], "--at") == 0) {
+            if (i + 1 >= argc) {
+                fprintf(stderr, "--at expects YYYY-MM-DDTHH:MM:SS\n");
+                return 2;
+            }
+            at = argv[++i];
         } else {
             fprintf(stderr, "unknown option: %s\n", argv[i]);
             usage(stderr, argv[0]);
             return 2;
         }
     }
+
+    if (at && !parse_at(at, &world)) {
+        fprintf(stderr, "--at expects YYYY-MM-DDTHH:MM:SS\n");
+        return 2;
+    }
+    if (world.events_dir) load_events(&world);
 
     if (pbm_path || bmp_path || png_path) {
         /* Headless: render one frame and save, no SDL window. */
@@ -115,6 +224,7 @@ int main(int argc, char **argv)
         u8g2_SetPowerSave(&u8g2, 0);
         clock_model_t model;
         time_model_now(&model);
+        apply_world(&model, &world);
         render_face(&u8g2, &model);
         u8g2_SendBuffer(&u8g2);
         bool ok = true;
@@ -166,6 +276,9 @@ int main(int argc, char **argv)
                 case SDLK_B:
                     controls.low_battery = !controls.low_battery;
                     break;
+                case SDLK_E:
+                    if (world.events_dir) load_events(&world);
+                    break;
                 default: break;
                 }
             }
@@ -173,6 +286,7 @@ int main(int argc, char **argv)
 
         /* ---- model + render ---- */
         time_model_now(&model);
+        apply_world(&model, &world);
         apply_sim_controls(&model, &controls);
         render_face(&u8g2, &model);
         u8g2_SendBuffer(&u8g2);

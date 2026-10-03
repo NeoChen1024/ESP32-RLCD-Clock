@@ -26,6 +26,8 @@ idf_component_register(
 # target can never drift (see docs/architecture.md).
 target_sources(${COMPONENT_LIB} PRIVATE
     "${CMAKE_CURRENT_LIST_DIR}/../../common/storage_files.c"
+    "${CMAKE_CURRENT_LIST_DIR}/../../common/event_file.c"
+    "${CMAKE_CURRENT_LIST_DIR}/../../common/event_rule.c"
     "${CMAKE_CURRENT_LIST_DIR}/../../common/clock_health.c"
     "${CMAKE_CURRENT_LIST_DIR}/../../common/sensor_health.c"
     "${CMAKE_CURRENT_LIST_DIR}/../../common/rtc_clock.c"

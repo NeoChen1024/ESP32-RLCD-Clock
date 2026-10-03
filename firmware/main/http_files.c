@@ -2,6 +2,7 @@
 #include "storage_mgr.h"
 #include "storage_files.h"
 #include "config_mgr.h"
+#include "event_file.h"
 #include "leap_mgr.h"
 #include "model.h"
 #include "wifi_secrets.h"
@@ -126,6 +127,7 @@ static esp_err_t listing(httpd_req_t *req, const char *volume, const char *root,
     char path[STORAGE_PATH_MAX];
     if (!*relative) {
         add_entry(entries, "config", true, 0);
+        add_entry(entries, "events", true, 0);
         add_entry(entries, "sounds", true, 0);
         add_entry(entries, "time", true, 0);
         add_entry(entries, "secrets", true, 0);
@@ -242,6 +244,16 @@ static esp_err_t commit_staged(httpd_req_t *req, const char *volume, const char 
         ok = false; fail_status = "422 Unprocessable Content";
         fail_text = "invalid wifi.json: networks must list up to 8 unique SSIDs (1-32 bytes); "
                     "password omitted, 8-63 printable ASCII or 64 hex digits";
+    }
+    if (ok && !strncmp(relative, "events/", 7)) {
+        static event_t event;            /* the storage lock is held */
+        static char reason[EVENT_ERROR_MAX + 16];
+        char err[EVENT_ERROR_MAX];
+        if (!event_file_load(staged, &event, err)) {
+            ok = false; fail_status = "422 Unprocessable Content";
+            snprintf(reason, sizeof reason, "invalid event: %s", err);
+            fail_text = reason;
+        }
     }
     if (ok) audio_mgr_release_locked(volume, relative);   /* never replace a file being played */
     if (ok && storage_txn_commit(root)) {

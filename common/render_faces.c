@@ -25,6 +25,11 @@
 #define VALUE_X  78
 #define RIGHT_X  (DISP_W - 8)
 
+#define EVENTS_Y        224
+#define EVENTS_PITCH    15
+#define EVENTS_WHEN_X   64
+#define EVENTS_TITLE_X  134
+
 static const char *sync_label(sync_state_t s)
 {
     switch (s) {
@@ -118,6 +123,34 @@ static void draw_scale_placeholder(u8g2_t *g, int y, const char *label, const ch
     u8g2_DrawStr(g, VALUE_X, y, dash);
 }
 
+/* Up to three lines: "TODAY  18:00    Dinner", "SAT    ALL DAY  Market",
+ * "NOW    07:30    Alarm". Titles are cut to the panel width. */
+static void draw_events(u8g2_t *g, const clock_model_t *m)
+{
+    static const char *const weekdays[] = {"MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"};
+    int64_t local_s = m->unix_ms / 1000 + (int64_t)m->tz_offset_min * 60;
+    int64_t today = local_s / 86400 - (local_s % 86400 < 0);
+    u8g2_SetFont(g, FONT_MONO);
+    for (int i = 0; i < m->event_count && i < FACE_EVENTS_MAX; ++i) {
+        const face_event_t *e = &m->events[i];
+        int y = EVENTS_Y + i * EVENTS_PITCH;
+        const char *day = e->now ? "NOW" : e->local_day == today ? "TODAY"
+                        : weekdays[((e->local_day + 3) % 7 + 7) % 7];
+        char when[32];
+        int32_t t = e->local_tod;
+        if (e->all_day) snprintf(when, sizeof when, "ALL DAY");
+        else if (t % 60) snprintf(when, sizeof when, "%02d:%02d:%02d", (int)(t / 3600), (int)(t / 60 % 60), (int)(t % 60));
+        else snprintf(when, sizeof when, "%02d:%02d", (int)(t / 3600), (int)(t / 60 % 60));
+        u8g2_DrawStr(g, LABEL_X, y, day);
+        u8g2_DrawStr(g, EVENTS_WHEN_X, y, when);
+        char title[EVENT_TITLE_MAX + 1];
+        snprintf(title, sizeof title, "%s", e->title);
+        for (size_t n = strlen(title); n && u8g2_GetStrWidth(g, title) > RIGHT_X - EVENTS_TITLE_X; )
+            title[--n] = 0;
+        u8g2_DrawStr(g, EVENTS_TITLE_X, y, title);
+    }
+}
+
 /* ====================================================================== */
 /* Single face                                                            */
 /* ====================================================================== */
@@ -187,6 +220,9 @@ static void render_face_single(u8g2_t *g, const clock_model_t *m)
     } else {
         draw_scale_placeholder(g, y, "GPS", "W---- TOW------");
     }
+
+    /* ---- Upcoming events (band between GPS and telemetry) ---- */
+    if (m->time_valid) draw_events(g, m);
 
     /* ---- Telemetry (bottom, 7x13 at 15px line pitch) ---- */
     u8g2_DrawHLine(g, 8, 266, DISP_W - 16);

@@ -21,6 +21,7 @@
  */
 
 #define EVENT_ERROR_MAX 96
+#define EVENT_TITLE_MAX 40
 #define EVENT_TIMES_MAX 8
 #define EVENT_YEAR_RANGES 4
 /* Next-occurrence searches give up after this many evaluated days, enough
@@ -44,6 +45,16 @@ typedef struct {
     uint32_t hours;                   /* pattern form, bit per value */
     uint64_t minutes, seconds;
 } event_times_t;
+
+/* One upcoming-list entry, as carried in clock_model_t for the face. */
+#define FACE_EVENTS_MAX 3
+typedef struct {
+    char title[EVENT_TITLE_MAX + 1];
+    int64_t local_day;    /* local days since 1970-01-01 */
+    int32_t local_tod;    /* seconds of the local day; 0 when all_day */
+    bool all_day;
+    bool now;             /* within its duration */
+} face_event_t;
 
 /* A rule that matches every day; fields then narrow it. */
 void event_rule_init(event_date_rule_t *r);

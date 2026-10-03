@@ -13,14 +13,16 @@ host/
     main.c            SDL3 main loop, 15 Hz frame cap, keyboard input
     host_time.c       platform glue: time_model_now() (system clock and local zone)
     sdl3_backend.{h,c} u8g2 display callback + SDL3 presenter (400x300 visible, 400x304 buffer)
-  tests/            thirteen CTest targets for rendering, time, TZ/leap, audio decoding, sensors, RTC, network, storage, config and Wi-Fi secrets
+  tests/            fifteen CTest targets for rendering, time, TZ/leap, events, audio decoding, sensors, RTC, network, storage, config and Wi-Fi secrets
   tests/data/       small WAV/FLAC fixtures (ffmpeg tone, flac --best --no-padding)
   sample.png         single-face screenshot (--png output)
 ../common/            shared pure-C sources, compiled by host and firmware:
   time_model.{h,c}   integer time-scale derivations (MJD-TAI, GPS week/TOW, civil, ISO week)
   render_faces.{h,c} u8g2 draw calls for the single all-in-one face
   frame_export.{h,c} PBM/BMP encoders
-  tz_rule.{h,c}      POSIX TZ rule parsing and local offset
+  tz_rule.{h,c}      POSIX TZ rule parsing, local offset and local-to-UTC conversion
+  event_rule.{h,c}   event date rules, time patterns and next occurrences
+  event_file.{h,c}   event JSON validation and the face's upcoming list
   leap_table.{h,c}   leap-seconds.list parsing, SHA-1 check and TAI−UTC lookup
   sha1.{h,c}         minimal SHA-1 for the leap table hash
   wav_format.{h,c}   RIFF/WAVE header parsing
@@ -46,7 +48,12 @@ host/build/rlcd_host                 # window, 3x scaling
 host/build/rlcd_host --scale 2       # 2x scaling
 host/build/rlcd_host --pbm out.pbm   # headless: render one frame, save PBM, exit
 host/build/rlcd_host --png out.png   # headless: render one frame, save PNG, exit
+host/build/rlcd_host --events DIR --tz CST-8 --at 2026-10-02T07:40:00 --png out.png
 ```
+
+`--events` loads `<name>.json` event files from a directory into the
+upcoming list, reporting invalid files on stderr. `--tz` replaces the system
+zone with a POSIX TZ rule, and `--at` starts the clock at that local time.
 
 The PBM/PNG paths do not initialize the SDL video subsystem, so they work on
 no-display machines without setting `SDL_VIDEODRIVER`.
@@ -59,6 +66,7 @@ no-display machines without setting `SDL_VIDEODRIVER`.
 | N   | cycle sync/trust state (including expired trust)            |
 | W   | toggle Wi-Fi-lost state           |
 | B   | toggle normal/low battery         |
+| E   | reload the `--events` directory   |
 | Esc | quit                             |
 
 All time-scale telemetry is shown on a single face; there is no page

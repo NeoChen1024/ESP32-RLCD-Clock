@@ -1,9 +1,10 @@
 # Events
 
 This is the agreed design for scheduled events. Events can ring an alarm,
-or only appear in the upcoming list on the face. They are **not implemented
-yet**; progress is tracked in the
-[roadmap](roadmap.md).
+or only appear in the upcoming list on the face. Rule evaluation, file
+validation and the face's upcoming list are implemented in `common/` and the
+host simulator; the firmware scheduler, buttons and web editor are in
+progress (see the [roadmap](roadmap.md)).
 Playback is already in place (see [audio](audio.md)).
 
 ## Files
@@ -177,21 +178,25 @@ sort before timed events on the same day. Each event appears at most once,
 at its next occurrence. Events with `"list": false` are left out.
 
 ```
-TODAY  18:00  Dinner
-SAT    ALL DAY Weekend market
-01-01  00:00  New Year
+NOW    07:30    Morning alarm
+TODAY  18:00    Dinner
+SAT    ALL DAY  Weekend market
 ```
 
-- A running event with a `duration` shows `NOW`.
-- An all-day event today shows `TODAY`.
+- A running event with a `duration` shows `NOW`; others show `TODAY` or
+  the weekday, which is unambiguous within the seven-day window.
+- Times show seconds only when they are not zero. Titles are cut at the
+  panel edge.
 - The list is hidden while time is INVALID and shown normally under
   RTC_HOLD.
 - Layout is tuned in the host simulator: `rlcd_host --events <dir>` reads
-  event files from a local directory. No firmware flashing is needed.
+  event files from a local directory (`--tz` and `--at` fix the zone and
+  start time). No firmware flashing is needed.
 
 ## Shared code and tests
 
-These parts live in `common/` and are covered by host tests:
+These parts live in `common/event_rule.c`, `common/event_file.c` and
+`common/tz_rule.c` (local-to-UTC conversion) and are covered by host tests:
 
 - rule and time-pattern parsing (including steps) and bitmap compilation;
 - next-occurrence search (bounded at eight years, for 29 February rules);

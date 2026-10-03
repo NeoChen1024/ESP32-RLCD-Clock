@@ -15,6 +15,16 @@ add_compile_definitions(RLCD_BUILD_EPOCH=${RLCD_BUILD_EPOCH})
 
 # ---- SDL3 (host display backend) ----
 find_package(SDL3 CONFIG REQUIRED)
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(CJSON REQUIRED IMPORTED_TARGET libcjson)
+
+# ---- managed files and events (shared common/ sources) ----
+add_library(rlcd_files STATIC ../common/storage_files.c ../common/event_file.c
+  ../common/event_rule.c ../common/tz_rule.c ../common/leap_table.c ../common/sha1.c
+  ../common/wav_format.c ../common/audio_source.c)
+target_include_directories(rlcd_files PUBLIC ../common PRIVATE ../contrib/dr_libs)
+target_link_libraries(rlcd_files PUBLIC PkgConfig::CJSON)
+target_compile_options(rlcd_files PRIVATE -Wall -Wextra -Werror)
 
 # ---- u8g2 core (csrc is self-contained C; no SDL/hardware deps there) ----
 file(GLOB U8G2_SRCS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/../u8g2/csrc/*.c")
@@ -32,7 +42,7 @@ add_executable(rlcd_host
   ../common/frame_export.c
 )
 target_include_directories(rlcd_host PRIVATE src ../common)
-target_link_libraries(rlcd_host PRIVATE u8g2_core SDL3::SDL3)
+target_link_libraries(rlcd_host PRIVATE u8g2_core SDL3::SDL3 rlcd_files)
 
 if(CMAKE_BUILD_TYPE STREQUAL "Release")
   target_compile_options(rlcd_host PRIVATE -O2)
@@ -80,8 +90,6 @@ target_compile_options(test_render_trust PRIVATE -UNDEBUG)
 target_link_libraries(test_render_trust PRIVATE u8g2_core SDL3::SDL3)
 add_test(NAME render_trust COMMAND test_render_trust)
 
-find_package(PkgConfig REQUIRED)
-pkg_check_modules(CJSON REQUIRED IMPORTED_TARGET libcjson)
 add_executable(test_tz_leap tests/test_tz_leap.c ../common/tz_rule.c
   ../common/leap_table.c ../common/sha1.c)
 target_include_directories(test_tz_leap PRIVATE ../common)
@@ -104,26 +112,27 @@ target_include_directories(test_event_rule PRIVATE ../common)
 target_compile_options(test_event_rule PRIVATE -UNDEBUG -Wall -Wextra -Werror)
 add_test(NAME event_rule COMMAND test_event_rule)
 
-add_executable(test_storage_files tests/test_storage_files.c ../common/storage_files.c
-  ../common/leap_table.c ../common/sha1.c ../common/wav_format.c ../common/audio_source.c)
-target_include_directories(test_storage_files PRIVATE ../contrib/dr_libs ../common)
-target_link_libraries(test_storage_files PRIVATE PkgConfig::CJSON)
+add_executable(test_event_file tests/test_event_file.c)
+target_link_libraries(test_event_file PRIVATE rlcd_files)
+target_compile_options(test_event_file PRIVATE -UNDEBUG -Wall -Wextra -Werror)
+add_test(NAME event_file COMMAND test_event_file WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+
+add_executable(test_storage_files tests/test_storage_files.c)
+target_include_directories(test_storage_files PRIVATE ../contrib/dr_libs)
+target_link_libraries(test_storage_files PRIVATE rlcd_files)
 target_compile_options(test_storage_files PRIVATE -UNDEBUG -Wall -Wextra -Werror)
 add_test(NAME storage_files COMMAND test_storage_files)
 
-add_executable(test_config_mgr tests/test_config_mgr.c ../firmware/main/config_mgr.c
-  ../common/storage_files.c ../common/tz_rule.c ../common/leap_table.c ../common/sha1.c
-  ../common/wav_format.c ../common/audio_source.c)
-target_include_directories(test_config_mgr PRIVATE ../contrib/dr_libs tests/fakes ../firmware/main ../common)
-target_link_libraries(test_config_mgr PRIVATE PkgConfig::CJSON)
+add_executable(test_config_mgr tests/test_config_mgr.c ../firmware/main/config_mgr.c)
+target_include_directories(test_config_mgr PRIVATE ../contrib/dr_libs tests/fakes ../firmware/main)
+target_link_libraries(test_config_mgr PRIVATE rlcd_files)
 target_compile_options(test_config_mgr PRIVATE -UNDEBUG -Wall -Wextra -Werror)
 add_test(NAME config_mgr COMMAND test_config_mgr)
 target_compile_definitions(test_config_mgr PRIVATE REPO_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
 
-add_executable(test_wifi_secrets tests/test_wifi_secrets.c ../firmware/main/wifi_secrets.c
-  ../common/storage_files.c ../common/leap_table.c ../common/sha1.c ../common/wav_format.c ../common/audio_source.c)
-target_include_directories(test_wifi_secrets PRIVATE ../contrib/dr_libs tests/fakes ../firmware/main ../common)
-target_link_libraries(test_wifi_secrets PRIVATE PkgConfig::CJSON)
+add_executable(test_wifi_secrets tests/test_wifi_secrets.c ../firmware/main/wifi_secrets.c)
+target_include_directories(test_wifi_secrets PRIVATE ../contrib/dr_libs tests/fakes ../firmware/main)
+target_link_libraries(test_wifi_secrets PRIVATE rlcd_files)
 target_compile_options(test_wifi_secrets PRIVATE -UNDEBUG -Wall -Wextra -Werror)
 target_compile_definitions(test_wifi_secrets PRIVATE REPO_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
 add_test(NAME wifi_secrets COMMAND test_wifi_secrets)

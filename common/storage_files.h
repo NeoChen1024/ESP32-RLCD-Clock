@@ -9,14 +9,18 @@
 #define STORAGE_PATH_MAX 192
 #define STORAGE_LEAP_FILE "time/leap-seconds.list"
 #define STORAGE_WIFI_SECRETS "secrets/wifi.json"
-/* Canonical managed files: config/<sortable-name>.json,
+/* Canonical managed files: config/<sortable-name>.json, events/<name>.json,
  * sounds/<ASCII-name>.wav or .flac (64 MiB), the single time/leap-seconds.list table and the
  * write-only secrets/wifi.json. Directory paths end with '/'. */
 bool storage_file_allowed(const char *relative);
 bool storage_directory_allowed(const char *relative);
 bool storage_parse_uri(const char *uri, char volume[8], char relative[STORAGE_REL_MAX]);
 size_t storage_file_limit(const char *relative);
+/* Validates content: JSON objects, event files (event_file.h), decodable
+ * sounds and verified leap tables. */
 bool storage_validate_file(const char *relative, const char *path);
+/* JSON nesting is at most 16 levels (checked before cJSON recursion). */
+bool storage_json_bounded(const char *text, size_t n);
 typedef bool (*storage_config_accept_fn)(const char *path, void *context);
 /* Visit config versions in descending bytewise filename order until accept
  * succeeds. Return 1 with selected relative path, 0 if none is usable,

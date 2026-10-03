@@ -4,6 +4,8 @@
 #include <stdint.h>
 #include <stdbool.h>
 
+#include "event_rule.h"
+
 /*
  * Time-scale model — shared verbatim between the host simulator and the
  * ESP32 target (compiled from this file by both builds).
@@ -50,6 +52,8 @@ typedef struct {
     bool     batt_valid;      /* this frame's ADC read succeeded */
     int      tz_offset_min;   /* local offset east of UTC at unix_ms */
     int      tai_minus_utc_s; /* TAI−UTC at unix_ms */
+    uint8_t  event_count;     /* upcoming-list entries, shown only with time_valid */
+    face_event_t events[FACE_EVENTS_MAX];
 } clock_model_t;
 
 /* Fill model from the platform's time source + state. Implemented per

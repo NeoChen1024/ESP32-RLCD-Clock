@@ -69,7 +69,7 @@ digits, space, `_`, `-` and `.`, and paths are case-sensitive.
 | `sounds/<name>.wav` / `.flac` | Decodable audio ([formats](audio.md#formats)) | 64 MiB | In place | Named by the player |
 | `time/leap-seconds.list` | IERS table with a valid SHA-1 line | 16 KiB | In place | If it verifies |
 | `secrets/wifi.json` | Known networks ([schema](network.md#known-networks)) | 16 KiB | In place; write-only over HTTP | If it is valid |
-| `events/<name>.json` | Planned ([events](events.md)) | — | In place | All valid files |
+| `events/<name>.json` | Event ([schema](events.md#files)), validated on upload | 16 KiB | In place | All valid files (scheduler pending) |
 
 Every upload is validated before it replaces anything. A failure returns
 422 with a reason. Uploads, deletes, explicit reloads and mount changes

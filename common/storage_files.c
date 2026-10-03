@@ -1,6 +1,7 @@
 #include "storage_files.h"
 #include "leap_table.h"
 #include "audio_source.h"
+#include "event_file.h"
 #include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
@@ -21,7 +22,7 @@ static void path_join(char *out, const char *root, const char *relative)
 bool storage_directory_allowed(const char *s)
 {
     return !strcmp(s, "") || !strcmp(s, "sounds/") || !strcmp(s, "config/") ||
-           !strcmp(s, "time/") || !strcmp(s, "secrets/");
+           !strcmp(s, "time/") || !strcmp(s, "secrets/") || !strcmp(s, "events/");
 }
 static bool managed_basename(const char *name, size_t suffix_length)
 {
@@ -37,7 +38,7 @@ bool storage_file_allowed(const char *s)
     size_t n = strlen(s);
     if (n >= STORAGE_REL_MAX || n < 12) return false;
     if (!strcmp(s, STORAGE_LEAP_FILE) || !strcmp(s, STORAGE_WIFI_SECRETS)) return true;
-    if (!strncmp(s, "config/", 7)) {
+    if (!strncmp(s, "config/", 7) || !strncmp(s, "events/", 7)) {
         const char *name = s + 7;
         size_t len = strlen(name);
         return len > 5 && !strcmp(name + len - 5, ".json") && managed_basename(name, 5);
@@ -161,6 +162,25 @@ int storage_config_cleanup(const char *root, const char *keep, bool remove,
     return result;
 }
 
+bool storage_json_bounded(const char *text, size_t n)
+{
+    /* Bound nesting before calling cJSON: reject adversarial depth without
+     * letting its recursive parser exhaust a task stack. */
+    int depth = 0;
+    bool string = false, escaped = false;
+    for (size_t i = 0; i < n; ++i) {
+        char c = text[i];
+        if (string) {
+            if (escaped) escaped = false;
+            else if (c == '\\') escaped = true;
+            else if (c == '"') string = false;
+        } else if (c == '"') string = true;
+        else if (c == '{' || c == '[') { if (++depth > 16) return false; }
+        else if (c == '}' || c == ']') depth--;
+    }
+    return true;
+}
+
 bool storage_validate_file(const char *relative, const char *path)
 {
     if (!strcmp(relative, STORAGE_LEAP_FILE)) {
@@ -182,21 +202,10 @@ bool storage_validate_file(const char *relative, const char *path)
         char *buf = malloc(n + 1);
         if (buf && fread(buf, 1, n, f) == n && !memchr(buf, 0, n)) {
             buf[n] = 0;
-            /* Bound nesting before calling cJSON: reject adversarial depth
-             * without letting its recursive parser exhaust a task stack. */
-            int depth = 0;
-            bool string = false, escaped = false, bounded = true;
-            for (size_t i = 0; i < n; ++i) {
-                char c = buf[i];
-                if (string) {
-                    if (escaped) escaped = false;
-                    else if (c == '\\') escaped = true;
-                    else if (c == '"') string = false;
-                } else if (c == '"') string = true;
-                else if (c == '{' || c == '[') { if (++depth > 16) { bounded = false; break; } }
-                else if (c == '}' || c == ']') depth--;
-            }
-            if (bounded) {
+            if (!strncmp(relative, "events/", 7)) {
+                static event_t event;   /* callers hold the storage lock */
+                ok = event_parse(buf, n, &event, NULL);
+            } else if (storage_json_bounded(buf, n)) {
                 cJSON *json = cJSON_ParseWithLengthOpts(buf, n + 1, NULL, true);
                 ok = cJSON_IsObject(json);
                 cJSON_Delete(json);

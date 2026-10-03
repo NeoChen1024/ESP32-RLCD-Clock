@@ -9,7 +9,7 @@ detailed contract document:
 | [storage.md](storage.md) | Volumes, managed files, selection rules, config versions and cleanup, journal, HTTP file API |
 | [audio.md](audio.md) | WAV/FLAC formats, playback pipeline, loops, volume, control |
 | [network.md](network.md) | Wi-Fi modes, known-network secrets, HTTP endpoints |
-| [events.md](events.md) | Scheduled events and alarms (agreed design, not implemented) |
+| [events.md](events.md) | Scheduled events and alarms (design; firmware scheduler in progress) |
 | [hardware_notes.md](hardware_notes.md) | Wiring, panel behavior, RTC power boundary |
 
 Build and usage instructions are in the [README](../README.md). Remaining
