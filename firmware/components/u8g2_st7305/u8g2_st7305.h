@@ -44,6 +44,9 @@ typedef struct {
 u8g2_st7305_config_t u8g2_st7305_default_config(void);
 esp_err_t u8g2_st7305_init(u8g2_st7305_t *dev, const u8g2_st7305_config_t *config);
 void u8g2_st7305_deinit(u8g2_st7305_t *dev);
+/* Low-power mode (0x39) holds a static image at minimal current; false
+ * returns to the high-power mode (0x38) used for 1 Hz updates. */
+esp_err_t u8g2_st7305_set_low_power(u8g2_st7305_t *dev, bool low);
 
 static inline u8g2_t *u8g2_st7305_get_u8g2(u8g2_st7305_t *dev)
 {

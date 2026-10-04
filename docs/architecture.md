@@ -10,6 +10,7 @@ detailed contract document:
 | [audio.md](audio.md) | WAV/FLAC formats, playback pipeline, loops, volume, control |
 | [network.md](network.md) | Wi-Fi modes, known-network secrets, HTTP endpoints |
 | [events.md](events.md) | Scheduled events and alarms: rules, priority, once events, upcoming list |
+| [power.md](power.md) | Battery threshold, low-battery screen and deep sleep |
 | [hardware_notes.md](hardware_notes.md) | Wiring, panel behavior, RTC power boundary |
 
 Build and usage instructions are in the [README](../README.md). Remaining
@@ -53,6 +54,7 @@ target exports are byte-comparable.
 | `httpd` | 5 | HTTP server; file transfers are handed to `http_files` |
 | `http_files` | 4 | Serialized file transfers and the `/events` API, one in flight and one queued |
 | `rtc_writer` | 4 | RTC writes after SNTP, and the per-minute RTC cross-check |
+| `power` | 6 | Created only for the [low-battery shutdown](power.md#low-battery-sleep), which ends in deep sleep |
 | `events` | 4 | Polls the buttons every 100 ms; once per wall-clock second fires due events, rewrites once events and refreshes the upcoming list ([events](events.md)) |
 | `tcpip_thread` | IDF | lwIP, SNTP and the DHCP option-42 capture; all `sntp_mgr` state changes run here |
 | default event loop | IDF | Wi-Fi state machine, scans and retries |
@@ -60,11 +62,14 @@ target exports are byte-comparable.
 
 Boot order (`app_main`):
 
-1. NVS, Wi-Fi, SNTP, sensors (the shared I²C bus), RTC.
-2. The display task.
-3. Storage mount, then config, leap table, known networks and events.
-4. Audio, the events task, then HTTP.
-5. The CLI.
+1. NVS, then sensors (the shared I²C bus and battery ADC) and the
+   [low-battery check](power.md#wake-checks), which may draw the
+   low-battery screen and sleep again.
+2. Wi-Fi, SNTP, RTC.
+3. The display task.
+4. Storage mount, then config, leap table, known networks and events.
+5. Audio, the events task, then HTTP.
+6. The CLI.
 
 ## Shared state and locks
 

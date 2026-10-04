@@ -21,5 +21,10 @@ bool sensors_read_temp_humi(float *temp_c, float *rh_pct);
 /* Read battery voltage [V] (already scaled by the divider). The output is
  * unchanged on ADC or calibration failure. */
 bool sensors_read_batt_v(float *volts);
+/* Divider ratio applied by sensors_read_batt_v (default 3). */
+void sensors_set_batt_divider(float ratio);
+float sensors_batt_divider(void);
+/* Diagnostics: one raw 12-bit reading and its calibrated pin voltage. */
+bool sensors_read_batt_raw(int *raw, int *pin_mv);
 
 #endif

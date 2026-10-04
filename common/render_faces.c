@@ -50,6 +50,11 @@ static void draw_str_right(u8g2_t *g, int x_right, int y, const char *s)
     u8g2_DrawStr(g, x_right - w, y, s);
 }
 
+static void draw_str_center(u8g2_t *g, int y, const char *s)
+{
+    u8g2_DrawStr(g, (DISP_W - u8g2_GetStrWidth(g, s)) / 2, y, s);
+}
+
 /* ---- field formatting ---- */
 
 static void fmt_local_date(const clock_model_t *m, int tz, char *out, size_t n)
@@ -256,4 +261,26 @@ void render_face(u8g2_t *g, const clock_model_t *m)
 {
     u8g2_ClearBuffer(g);
     render_face_single(g, m);
+}
+
+void render_low_battery(u8g2_t *g, float volts, int check_minutes, const char *since)
+{
+    char buf[64];
+    u8g2_ClearBuffer(g);
+    u8g2_SetFont(g, FONT_BIG);
+    draw_str_center(g, 62, "LOW");
+    draw_str_center(g, 122, "BATTERY");
+    u8g2_DrawHLine(g, 8, 146, DISP_W - 16);
+    if (volts >= 0) snprintf(buf, sizeof buf, "%.2fV", volts);
+    else snprintf(buf, sizeof buf, "n/a");
+    draw_str_center(g, 208, buf);
+    u8g2_DrawHLine(g, 8, 232, DISP_W - 16);
+    u8g2_SetFont(g, FONT_SMALL);
+    draw_str_center(g, 252, "Charge to resume. Clock and events are stopped.");
+    snprintf(buf, sizeof buf, "Checks every %d min; press KEY to check now.", check_minutes);
+    draw_str_center(g, 270, buf);
+    if (since && *since) {
+        snprintf(buf, sizeof buf, "since %s", since);
+        draw_str_center(g, 288, buf);
+    }
 }

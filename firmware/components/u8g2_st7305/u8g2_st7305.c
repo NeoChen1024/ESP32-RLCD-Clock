@@ -408,6 +408,11 @@ esp_err_t u8g2_st7305_init(u8g2_st7305_t *dev, const u8g2_st7305_config_t *confi
     return ESP_OK;
 }
 
+esp_err_t u8g2_st7305_set_low_power(u8g2_st7305_t *dev, bool low)
+{
+    return st7305_write_cmd(dev, low ? 0x39 : 0x38);
+}
+
 void u8g2_st7305_deinit(u8g2_st7305_t *dev)
 {
     if (dev == NULL) {

@@ -11,6 +11,7 @@
 #include "freertos/task.h"
 #include "sensor_health.h"
 #include "events_mgr.h"
+#include "power_mgr.h"
 #include "sensors.h"
 #include "sntp_mgr.h"
 #include "wifi_mgr.h"
@@ -148,4 +149,5 @@ void time_model_now(clock_model_t *m)
     m->temp_humi_valid = sensor_sample_cache_current(&shtc3_cache, now_us,
                                                        &m->temp_c, &m->rh_pct);
     m->batt_valid = sensors_read_batt_v(&m->batt_v);
+    power_mgr_note_battery(m->batt_valid, m->batt_v);
 }

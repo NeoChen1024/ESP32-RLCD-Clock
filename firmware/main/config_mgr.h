@@ -11,6 +11,7 @@ typedef struct {
     tz_rule_t tz;   /* "tz" POSIX rule, else legacy tz_offset_minutes, else UTC+8 */
     char ntp_server[64];
     int audio_volume;   /* 0..100, AUDIO_DEFAULT_VOLUME when absent */
+    float battery_divider;  /* POWER_DIVIDER_MIN..MAX, POWER_DIVIDER_DEFAULT when absent */
 } config_selection_t;
 
 /* Semantic validation of supported fields in a JSON config object.

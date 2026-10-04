@@ -33,4 +33,11 @@ u8g2_t *display_lock(void);
 /* Unlock the framebuffer. */
 void display_unlock(void);
 
+/* Draw the low-battery screen, switch the panel to its low-power mode and
+ * hold the panel pins for deep sleep. Keeps the framebuffer locked so the
+ * refresh task stops drawing. since may be empty. */
+void display_show_low_battery(float volts, int check_minutes, const char *since);
+/* Panel and control pins held across deep sleep. */
+#define DISPLAY_HOLD_PINS { GPIO_NUM_5, GPIO_NUM_11, GPIO_NUM_12, GPIO_NUM_40, GPIO_NUM_41 }
+
 #endif

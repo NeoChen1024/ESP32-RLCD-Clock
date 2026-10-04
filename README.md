@@ -100,6 +100,7 @@ Until Wi-Fi is configured, use `wifi connect` on the serial console.
 | `events [list] \| reload` | [Scheduled events](docs/events.md): next occurrences, invalid files, ringing state |
 | `sd status \| mount \| unmount \| ls \| cat \| test \| format` | SD card (`format` erases it; unmount before removal) |
 | `flash status \| mount \| init` | Internal FAT |
+| `power [status] \| calibrate <volts> \| low-test [seconds] [wakes]` | [Battery](docs/power.md): voltage, ADC calibration, low-battery sleep test |
 | `sensor`, `http` | Telemetry readout, HTTP endpoints |
 
 ### HTTP (port 80)
@@ -141,6 +142,7 @@ trusted LAN only.
   - [audio](docs/audio.md)
   - [network](docs/network.md)
   - [events](docs/events.md)
+  - [power](docs/power.md)
 - [Hardware notes](docs/hardware_notes.md): board wiring, panel behavior
   and RTC power boundary.
 - [AGENTS.md](AGENTS.md): the local bring-up runbook.

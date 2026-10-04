@@ -29,11 +29,12 @@ static void usage(FILE *out, const char *program)
     fprintf(out,
             "Usage: %s [--scale N] [--pbm PATH] [--bmp PATH] [--png PATH]\n"
             "          [--events DIR] [--tz RULE] [--at YYYY-MM-DDTHH:MM:SS]\n"
-            "          [--leap FILE]\n"
+            "          [--leap FILE] [--low-battery VOLTS]\n"
             "       %s --help\n"
             "--events reads <name>.json event files from DIR into the upcoming list.\n"
             "--tz sets a POSIX TZ rule instead of the system zone; --at starts the\n"
-            "clock at that local time. --leap uses a leap-seconds.list for TAI-UTC.\n",
+            "clock at that local time. --leap uses a leap-seconds.list for TAI-UTC.\n"
+            "--low-battery shows the low-battery screen with that voltage.\n",
             program, program);
 }
 
@@ -117,6 +118,17 @@ static bool parse_at(const char *text, sim_world_t *w)
     return true;
 }
 
+/* The low-battery screen in place of the face, as the firmware draws it. */
+static void render_frame_for(u8g2_t *g, const clock_model_t *m, float low_battery_v)
+{
+    if (low_battery_v < 0) { render_face(g, m); return; }
+    int y, mo, d, wd, h, mi, s;
+    civil_fields(m, m->tz_offset_min, &y, &mo, &d, &wd, &h, &mi, &s);
+    char since[32];
+    snprintf(since, sizeof since, "%04d-%02d-%02d %02d:%02d", y, mo, d, h, mi);
+    render_low_battery(g, low_battery_v, 10, since);
+}
+
 static bool parse_scale(const char *text, int *scale)
 {
     char *end;
@@ -164,6 +176,7 @@ int main(int argc, char **argv)
     const char *bmp_path = NULL;
     const char *png_path = NULL;
     const char *at = NULL;
+    float low_battery_v = -1;
     static sim_world_t world;
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--help") == 0) {
@@ -212,6 +225,14 @@ int main(int argc, char **argv)
             }
             world.have_leap = true;
             ++i;
+        } else if (strcmp(argv[i], "--low-battery") == 0) {
+            char *end = NULL;
+            if (i + 1 < argc) low_battery_v = strtof(argv[i + 1], &end);
+            if (i + 1 >= argc || !end || *end || low_battery_v < 0 || low_battery_v > 9.99f) {
+                fprintf(stderr, "--low-battery expects a voltage such as 3.05\n");
+                return 2;
+            }
+            ++i;
         } else if (strcmp(argv[i], "--at") == 0) {
             if (i + 1 >= argc) {
                 fprintf(stderr, "--at expects YYYY-MM-DDTHH:MM:SS\n");
@@ -240,7 +261,7 @@ int main(int argc, char **argv)
         clock_model_t model;
         time_model_now(&model);
         apply_world(&model, &world);
-        render_face(&u8g2, &model);
+        render_frame_for(&u8g2, &model, low_battery_v);
         u8g2_SendBuffer(&u8g2);
         bool ok = true;
         if (pbm_path) ok &= sdl3_backend_save_pbm(pbm_path);
@@ -303,7 +324,7 @@ int main(int argc, char **argv)
         time_model_now(&model);
         apply_world(&model, &world);
         apply_sim_controls(&model, &controls);
-        render_face(&u8g2, &model);
+        render_frame_for(&u8g2, &model, low_battery_v);
         u8g2_SendBuffer(&u8g2);
 
         /* ---- 15 Hz frame cap ---- */

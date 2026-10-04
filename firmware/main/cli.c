@@ -20,6 +20,7 @@
 #include "rtc_mgr.h"
 #include "sensors.h"
 #include "storage_mgr.h"
+#include "power_mgr.h"
 #include "sntp_mgr.h"
 #include "wifi_mgr.h"
 static const char *state_str(wifi_mgr_state_t s)
@@ -384,7 +385,19 @@ static int cmd_sensor(int argc, char **argv)
     float batt;
     if (sensors_read_batt_v(&batt)) printf("batt: %.2f V\n", batt);
     else printf("batt: n/a (ADC unavailable)\n");
+    long raw_sum = 0, mv_sum = 0;
+    int n = 0;
+    for (int i = 0; i < 64; ++i) {
+        int raw, mv;
+        if (sensors_read_batt_raw(&raw, &mv)) { raw_sum += raw; mv_sum += mv; ++n; }
+    }
+    if (n) printf("batt ADC: raw %.1f, pin %.1f mV (mean of %d)\n", (double)raw_sum / n, (double)mv_sum / n, n);
     return 0;
+}
+
+static int cmd_power(int argc, char **argv)
+{
+    return power_mgr_command(argc, argv, stdout);
 }
 
 static int cmd_sd(int argc, char **argv)
@@ -499,6 +512,8 @@ static void register_cmds(void)
         { .command = "audio", .help = "WAV/FLAC playback from the active volume: play <sounds file> [loop] | stop | volume [0-100|reset] | status",
           .hint = "play \"<file>\" [loop] | stop | volume [0-100|reset] | status",
           .func = cmd_audio },
+        { .command = "power", .help = "battery and low-battery sleep: status | calibrate <volts> | low-test [seconds] [wakes]",
+          .func = cmd_power },
         { .command = "sensor", .help = "read SHTC3 temp/humidity and battery voltage",
           .func = cmd_sensor },
         { .command = "config", .help = "selected version: status | reload | cleanup [sd|flash] [confirm]",

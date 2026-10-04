@@ -16,7 +16,6 @@ static const char *TAG = "sensors";
 #define I2C_SCL_PIN  GPIO_NUM_14
 #define BATT_ADC_CH  ADC_CHANNEL_3   /* GPIO4; divider x3 */
 #define BATT_ADC_ATTEN ADC_ATTEN_DB_12
-#define BATT_DIVIDER  3.0f
 
 /* ---- SHTC3 ---- */
 #define SHTC3_ADDR        0x70
@@ -150,6 +149,17 @@ bool sensors_read_temp_humi(float *temp_c, float *rh_pct)
     return true;
 }
 
+/* Nominal 3 (200 k / 100 k); calibrated per board through config. */
+static volatile float s_batt_divider = 3.0f;
+void sensors_set_batt_divider(float ratio) { s_batt_divider = ratio; }
+float sensors_batt_divider(void) { return s_batt_divider; }
+
+bool sensors_read_batt_raw(int *raw, int *pin_mv)
+{
+    return s_adc && s_adc_cali && adc_oneshot_read(s_adc, BATT_ADC_CH, raw) == ESP_OK &&
+           adc_cali_raw_to_voltage(s_adc_cali, *raw, pin_mv) == ESP_OK;
+}
+
 bool sensors_read_batt_v(float *volts)
 {
     int raw = 0;
@@ -157,6 +167,6 @@ bool sensors_read_batt_v(float *volts)
         adc_oneshot_read(s_adc, BATT_ADC_CH, &raw) != ESP_OK) return false;
     int mv = 0;
     if (adc_cali_raw_to_voltage(s_adc_cali, raw, &mv) != ESP_OK) return false;
-    *volts = BATT_DIVIDER * (float)mv / 1000.0f;
+    *volts = s_batt_divider * (float)mv / 1000.0f;
     return true;
 }

@@ -3,6 +3,7 @@
 #include "wifi_secrets.h"
 #include "audio_mgr.h"
 #include "model.h"
+#include "power_mgr.h"
 #include <assert.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -29,6 +30,8 @@ bool wifi_secrets_reload_locked(void) { return false; }
 void events_mgr_reload_locked(void) { ++events_reloads; }
 static int effective_volume = -1;
 void audio_mgr_set_config_volume(int volume) { effective_volume = volume; }
+static float effective_divider = -1;
+void power_mgr_set_battery_divider(float ratio) { effective_divider = ratio; }
 static void collect(const char *relative, void *context) { strcat(context, relative); strcat(context, ";"); }
 void sntp_mgr_set_config_server(const char *server) { snprintf(effective_ntp,sizeof effective_ntp,"%s",server?server:""); }
 static void put(const char *root, const char *name, const char *body)
@@ -64,13 +67,15 @@ int main(void)
     assert(config_mgr_reload());
     selection("sd","config/20260923T110000000Z.json","<-05>5","pool.ntp.org");
     /* "tz" is a POSIX rule and wins over the legacy offset; both must be valid. */
-    put(sd,"20260923T130000000Z.json","{\"tz\":\"CET-1CEST,M3.5.0,M10.5.0/3\",\"tz_offset_minutes\":60,\"audio_volume\":35}");
+    put(sd,"20260923T130000000Z.json","{\"tz\":\"CET-1CEST,M3.5.0,M10.5.0/3\",\"tz_offset_minutes\":60,\"audio_volume\":35,\"battery_divider\":3.05}");
     assert(config_mgr_reload());
     selection("sd","config/20260923T130000000Z.json","CET-1CEST,M3.5.0,M10.5.0/3","");
     assert(effective_volume == 35);
+    assert(effective_divider == 3.05f);
     put(sd,"20260923T140000000Z.json","{\"tz\":\"CST-8\",\"tz_offset_minutes\":9999}");
     put(sd,"20260923T150000000Z.json","{\"tz\":\"+08:00\"}");
     put(sd,"20260923T160000000Z.json","{\"tz\":480,\"audio_volume\":101}");
+    put(sd,"20260923T170000000Z.json","{\"battery_divider\":3.5}");
     assert(config_mgr_reload());
     selection("sd","config/20260923T130000000Z.json","CET-1CEST,M3.5.0,M10.5.0/3","");
 
@@ -108,8 +113,9 @@ int main(void)
     assert(!config_mgr_reload());
     config_selection_t current;config_mgr_current_locked(&current);
     assert(!current.found && !strcmp(effective_tz,MODEL_TZ_DEFAULT) && !effective_ntp[0]);
-    const char *sdnames[]={"20260923T130000000Z.json","20260923T140000000Z.json","20260923T150000000Z.json","20260923T160000000Z.json"};
-    for(unsigned i=0;i<4;++i){snprintf(dir,sizeof dir,"%s/config/%s",sd,sdnames[i]);assert(!unlink(dir));}
+    assert(effective_divider == POWER_DIVIDER_DEFAULT);
+    const char *sdnames[]={"20260923T130000000Z.json","20260923T140000000Z.json","20260923T150000000Z.json","20260923T160000000Z.json","20260923T170000000Z.json"};
+    for(unsigned i=0;i<5;++i){snprintf(dir,sizeof dir,"%s/config/%s",sd,sdnames[i]);assert(!unlink(dir));}
     /* A mounted SD without a valid version means defaults: the valid flash
      * version is never used while SD is the active volume. */
     sd_mounted=flash_mounted=true;

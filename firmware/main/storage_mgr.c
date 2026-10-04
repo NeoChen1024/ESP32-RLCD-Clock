@@ -75,6 +75,19 @@ bool storage_space_locked(const char *volume, uint64_t *total, uint64_t *free_by
 }
 
 
+bool storage_mgr_shutdown(unsigned timeout_ms)
+{
+    if (!storage_lock(timeout_ms)) return false;
+    audio_mgr_release_locked("sd", NULL);
+    audio_mgr_release_locked("flash", NULL);
+    if (s_card && esp_vfs_fat_sdcard_unmount(SDCARD_MOUNT_POINT, s_card) == ESP_OK) s_card = NULL;
+    if (s_flash != WL_INVALID_HANDLE && esp_vfs_fat_spiflash_unmount_rw_wl("/flash", s_flash) == ESP_OK)
+        s_flash = WL_INVALID_HANDLE;
+    s_generation++;
+    ESP_LOGI(TAG, "volumes unmounted for sleep");
+    return true;   /* the mutex stays held */
+}
+
 static bool mount_card(bool allow_format)
 {
     if (s_card) return true;

@@ -2,6 +2,7 @@
 #include "leap_mgr.h"
 #include "events_mgr.h"
 #include "audio_mgr.h"
+#include "power_mgr.h"
 #include "wifi_secrets.h"
 #include "model.h"
 #include "sntp_mgr.h"
@@ -51,6 +52,13 @@ static bool parse_config(const char *path, config_selection_t *parsed)
             volume->valuedouble != (int)volume->valuedouble) { cJSON_Delete(json); return false; }
         parsed->audio_volume = (int)volume->valuedouble;
     }
+    parsed->battery_divider = POWER_DIVIDER_DEFAULT;
+    cJSON *divider = cJSON_GetObjectItemCaseSensitive(json, "battery_divider");
+    if (divider) {
+        if (!cJSON_IsNumber(divider) || divider->valuedouble < POWER_DIVIDER_MIN ||
+            divider->valuedouble > POWER_DIVIDER_MAX) { cJSON_Delete(json); return false; }
+        parsed->battery_divider = (float)divider->valuedouble;
+    }
     cJSON *server = cJSON_GetObjectItemCaseSensitive(json, "ntp_server");
     if (server && !cJSON_IsNull(server)) {
         if (!cJSON_IsString(server) || !server->valuestring) { cJSON_Delete(json); return false; }
@@ -80,7 +88,8 @@ bool config_mgr_reload_locked(void)
 {
     /* Only the active volume counts; there is no fallback to the other. */
     const char *volume = storage_active_volume_locked();
-    config_selection_t next = {.audio_volume = AUDIO_DEFAULT_VOLUME};
+    config_selection_t next = {.audio_volume = AUDIO_DEFAULT_VOLUME,
+                               .battery_divider = POWER_DIVIDER_DEFAULT};
     tz_rule_fixed(480, &next.tz);
     if (volume) {
         config_selection_t parsed;
@@ -96,6 +105,7 @@ bool config_mgr_reload_locked(void)
     }
     model_tz_set_config(&next.tz);
     audio_mgr_set_config_volume(next.audio_volume);
+    power_mgr_set_battery_divider(next.battery_divider);
     sntp_mgr_set_config_server(next.ntp_server[0] ? next.ntp_server : NULL);
     s_selected = next;
     if (next.found) ESP_LOGI(TAG, "selected %s/%s (TZ %s, NTP %s)",

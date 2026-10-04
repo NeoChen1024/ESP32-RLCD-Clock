@@ -62,4 +62,13 @@ int main(int argc, char **argv)
     render_face(&g, &m);
     assert(!memcmp(current, u8g2_GetBufferPtr(&g), sizeof current));
     puts("leap markers follow the table state");
+
+    /* The low-battery screen shows the voltage, or n/a without a reading. */
+    render_low_battery(&g, 3.05f, 10, "2026-10-04 09:34");
+    memcpy(current, u8g2_GetBufferPtr(&g), sizeof current);
+    render_low_battery(&g, 3.06f, 10, "2026-10-04 09:34");
+    assert(memcmp(current, u8g2_GetBufferPtr(&g), sizeof current));
+    render_low_battery(&g, -1, 10, "");
+    assert(memcmp(current, u8g2_GetBufferPtr(&g), sizeof current));
+    puts("low-battery screen renders the voltage");
 }

@@ -16,6 +16,9 @@ int storage_mgr_command(int argc, char **argv, FILE *out);
  * acquire before touching mounted state/files and release after closing files. */
 const char *storage_root(const char *volume);
 bool storage_lock(unsigned timeout_ms);
+/* Low-battery sleep: release audio files and unmount both volumes, keeping
+ * the storage mutex so nothing touches files until the reboot. */
+bool storage_mgr_shutdown(unsigned timeout_ms);
 void storage_unlock(void);
 bool storage_mounted_locked(const char *volume);
 /* The one volume whose files are used: "sd" while the SD card is mounted,

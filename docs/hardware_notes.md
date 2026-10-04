@@ -45,6 +45,17 @@ backend therefore XORs tile bytes with `0xFF` only when sending them to the
 panel. The in-memory buffer and exported snapshots remain in host convention
 so screenshots can be compared byte for byte.
 
+## Power path
+
+From the schematic: USB VBUS feeds an ETA6098 charger for the 18650 cell
+(with S8261 protection), and a TPS63020 buck-boost makes the 3.3 V rail
+from the system supply. A push-button power latch (U3) switches the
+system supply; no GPIO controls it, so firmware cannot turn the board off.
+The panel, RTC, SHTC3, codec and SD card all sit on the 3.3 V rail.
+`BAT_ADC` (GPIO4) sees the cell through a 200 k/100 k (±1%) divider.
+The test board read about 1.7% low against a meter; the firmware's
+calibration is in [power](power.md#calibration).
+
 ## RTC power and verification boundary
 
 No RTC backup battery is installed or currently available. The 18650 or USB

@@ -11,6 +11,7 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "render.h"
+#include "render_faces.h"
 
 static const char *TAG = "display";
 
@@ -35,6 +36,9 @@ bool display_start(void)
 {
     s_lock = xSemaphoreCreateMutex();
     if (!s_lock) return false;
+    /* Pins held through a low-battery deep sleep (power_mgr). */
+    static const gpio_num_t held[] = DISPLAY_HOLD_PINS;
+    for (size_t i = 0; i < sizeof held / sizeof held[0]; ++i) gpio_hold_dis(held[i]);
 
     u8g2_st7305_config_t config = u8g2_st7305_default_config();
     /* RLCD 4.2 pins (from the vendor example). */
@@ -65,6 +69,17 @@ u8g2_t *display_lock(void)
 void display_unlock(void)
 {
     xSemaphoreGive(s_lock);
+}
+
+void display_show_low_battery(float volts, int check_minutes, const char *since)
+{
+    u8g2_t *g = display_lock();   /* never released: the chip sleeps next */
+    if (!g) return;
+    render_low_battery(g, volts, check_minutes, since);
+    u8g2_SendBuffer(g);
+    if (u8g2_st7305_set_low_power(&s_dev, true) != ESP_OK) ESP_LOGW(TAG, "low-power mode failed");
+    static const gpio_num_t held[] = DISPLAY_HOLD_PINS;
+    for (size_t i = 0; i < sizeof held / sizeof held[0]; ++i) gpio_hold_en(held[i]);
 }
 
 /* Current wall-clock time in ms (system clock, set by SNTP). */

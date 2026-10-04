@@ -57,7 +57,8 @@ zone with a POSIX TZ rule, and `--at` starts the clock at that local time.
 `--leap FILE` takes TAI−UTC from a verified `leap-seconds.list` (for example
 `/usr/share/zoneinfo/leap-seconds.list`); without it the face uses the
 built-in value and shows `leap bi`, and an expired table shows the
-[expiry markers](../docs/time.md#display).
+[expiry markers](../docs/time.md#display). `--low-battery VOLTS` renders the
+[low-battery screen](../docs/power.md) instead of the face.
 
 The PBM/PNG paths do not initialize the SDL video subsystem, so they work on
 no-display machines without setting `SDL_VIDEODRIVER`.

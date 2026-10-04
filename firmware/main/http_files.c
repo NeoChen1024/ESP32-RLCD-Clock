@@ -92,6 +92,7 @@ static esp_err_t active_config(httpd_req_t *req)
     cJSON_AddStringToObject(j, "tz", active.tz.text);
     cJSON_AddStringToObject(j, "ntp_server", active.ntp_server);
     cJSON_AddNumberToObject(j, "audio_volume", active.audio_volume);
+    cJSON_AddNumberToObject(j, "battery_divider", active.battery_divider);
     wifi_secrets_info_t secrets;
     wifi_secrets_current_locked(&secrets);
     cJSON *wifi = cJSON_AddObjectToObject(j, "wifi_secrets");
@@ -240,7 +241,7 @@ static esp_err_t commit_staged(httpd_req_t *req, const char *volume, const char 
     if (ok && !strncmp(relative, "config/", 7) && !config_mgr_file_valid(staged)) {
         ok = false; fail_status = "422 Unprocessable Content";
         fail_text = "invalid config: tz must be a POSIX TZ rule, tz_offset_minutes -840..840, "
-                    "audio_volume 0..100, ntp_server a hostname or omitted";
+                    "audio_volume 0..100, battery_divider 2.7..3.3, ntp_server a hostname or omitted";
     }
     if (ok && !strncmp(relative, "secrets/", 8) && !wifi_secrets_file_valid(staged)) {
         ok = false; fail_status = "422 Unprocessable Content";

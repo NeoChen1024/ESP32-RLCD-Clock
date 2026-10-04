@@ -88,6 +88,7 @@ web editor saves a new UTC-timestamped version and keeps older ones.
 | `tz_offset_minutes` | Legacy offset east of UTC, −840..840, used when `tz` is absent. If both are present, both must be valid. |
 | `ntp_server` | Hostname or IPv4 address ([time sources](time.md#time-sources)) |
 | `audio_volume` | 0–100, default 80 ([audio](audio.md#volume)) |
+| `battery_divider` | Battery ADC ratio, 2.7–3.3, default 3.0 ([power](power.md#calibration)) |
 
 Unknown keys are ignored. Without a usable config the defaults are
 `<+08>-8`, DHCP/pool NTP and volume 80. CLI overrides take priority until
