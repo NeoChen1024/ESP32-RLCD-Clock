@@ -15,7 +15,7 @@ primary home:
 - `docs/storage.md`: volumes, managed files, selection, journal, file API.
 - `docs/audio.md`: sound formats, playback pipeline, loops, volume, control.
 - `docs/network.md`: Wi-Fi modes, known-network secrets, HTTP endpoints.
-- `docs/events.md`: agreed event/alarm scheduling design until implemented.
+- `docs/events.md`: event files, scheduling, priority and the web editor.
 - `docs/hardware_notes.md`: board wiring, panel behavior and power boundary.
 - `docs/roadmap.md`: remaining work and explicitly agreed scope.
 - This file: local build/bring-up steps and invariants agents must preserve.
