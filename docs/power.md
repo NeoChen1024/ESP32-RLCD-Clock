@@ -59,13 +59,15 @@ on the 3.3 V rail, so a resumed boot is normally RTC-seeded
 The cell reaches GPIO4 through a 200 k/100 k divider (nominal ratio 3), and
 the ADC uses ADC1 channel 3 at 12 dB with curve-fitting calibration, as in
 the vendor example. Resistor tolerance and ADC error still leave each board
-a few percent off, so the effective ratio is a config key:
+a few percent off, so the effective ratio is a config key. Measure the cell
+with a meter, then either:
 
-1. Measure the cell with a meter and run `power calibrate <volts>` at the
-   same time. It averages 256 readings, prints the ratio that matches the
-   meter and applies it until the next reboot or config reload.
-2. Add the printed `"battery_divider": <ratio>` to a new config version
-   ([storage](storage.md#configuration-versions)).
+- enter the reading under Battery on the [settings page](storage.md#settings-page),
+  calculate and save, or
+- run `power calibrate <volts>`. It averages 256 readings, prints the ratio
+  that matches the meter and applies it until the next reboot or config
+  reload. Add the printed `"battery_divider": <ratio>` to a new config
+  version ([storage](storage.md#configuration-versions)).
 
 The ratio must be 2.7–3.3. Config reloads apply it; low-battery wake
 checks run before config loads, so the last ratio is kept in RTC memory

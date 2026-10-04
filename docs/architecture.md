@@ -52,7 +52,7 @@ target exports are byte-comparable.
 | `display` | 5 | Builds the model and renders once per second, aligned to the wall-clock second, bounded by monotonic time across clock steps |
 | `audio_in` | 5 | Reads and decodes sound files into the PSRAM stream buffer |
 | `httpd` | 5 | HTTP server; file transfers are handed to `http_files` |
-| `http_files` | 4 | Serialized file transfers and the `/events` API, one in flight and one queued |
+| `http_files` | 4 | Serialized file transfers and the `/events` and `/config` APIs, one in flight and one queued |
 | `rtc_writer` | 4 | RTC writes after SNTP, and the per-minute RTC cross-check |
 | `power` | 6 | Created only for the [low-battery shutdown](power.md#low-battery-sleep), which ends in deep sleep |
 | `events` | 4 | Polls the buttons every 100 ms; once per wall-clock second fires due events, rewrites once events and refreshes the upcoming list ([events](events.md)) |

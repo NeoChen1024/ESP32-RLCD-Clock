@@ -1,6 +1,7 @@
 #ifndef RLCD_CONFIG_MGR_H
 #define RLCD_CONFIG_MGR_H
 #include <stdbool.h>
+#include <stddef.h>
 #include "storage_files.h"
 #include "tz_rule.h"
 
@@ -18,7 +19,11 @@ typedef struct {
  * Unknown fields are retained for future config schemas. When both "tz" and
  * the legacy "tz_offset_minutes" are present, both must be valid and "tz"
  * applies. */
-bool config_mgr_file_valid(const char *path);
+#define CONFIG_ERROR_MAX 112
+/* err (may be NULL) names the first problem field. */
+bool config_mgr_file_valid(const char *path, char err[CONFIG_ERROR_MAX]);
+bool config_mgr_parse(const char *text, size_t length, config_selection_t *parsed,
+                      char err[CONFIG_ERROR_MAX]);
 /* Boot or explicit reload; these functions acquire the storage mutex.
  * A reload also reselects the leap-seconds.list table (leap_mgr.h), the
  * known Wi-Fi networks (wifi_secrets.h) and the events (events_mgr.h), so

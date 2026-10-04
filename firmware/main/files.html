@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>RLCD File Manager</title><link rel="stylesheet" href="/web_style.css"></head><body><main>
-<header><div><div class="brand">RLCD TIME SCALE MONITOR</div><h1>Configuration &amp; sounds</h1></div><nav aria-label="Main navigation"><a href="/">Display</a><a href="/files" aria-current="page">Files</a><a href="/events">Events</a></nav></header>
+<header><div><div class="brand">RLCD TIME SCALE MONITOR</div><h1>Configuration &amp; sounds</h1></div><nav aria-label="Main navigation"><a href="/">Display</a><a href="/files" aria-current="page">Files</a><a href="/events">Events</a><a href="/config">Settings</a></nav></header>
 <p class="muted">Keep dated configuration versions, Wi-Fi networks and sounds. The device uses only one volume: the SD card while it is mounted, otherwise internal flash. The other volume can still be managed, and “Send to” copies a file across.</p>
 <section>
   <div class="toolbar"><label for="volume">Storage</label><select id="volume" aria-label="Storage volume"></select><button id="refresh">Refresh</button></div>
@@ -17,13 +17,13 @@
   <div class="tablewrap"><table><thead><tr><th>Name</th><th>Size</th><th>Actions</th></tr></thead><tbody id="rows"></tbody></table></div>
 </section>
 <footer>Versions sort by filename; use UTC timestamp names for chronological order. Old versions remain available until you delete them. Unmount SD in the serial console before removing the card.<br>API: <code>GET /fs/active</code> shows the selected version. Use <code>/fs/flash/…</code> or <code>/fs/sd/…</code> for GET, PUT and DELETE.</footer>
-<dialog id="editor"><h2 id="editname"></h2><p class="muted">Saving creates a new version. Existing files remain unchanged.</p><textarea id="text" spellcheck="false" aria-label="JSON content"></textarea><p id="editerror" role="alert"></p><div class="toolbar"><button class="primary" id="save">Save new version</button><button id="cancel">Cancel</button></div></dialog>
+
 <dialog id="cleanupdialog"><h2 id="cleanupname"></h2><p id="cleanupnote" class="muted"></p><ul id="cleanuplist"></ul><p id="cleanuperror" role="alert"></p><div class="toolbar"><button class="danger" id="cleanupgo">Delete older versions</button><button id="cleanupcancel">Cancel</button></div></dialog>
 </main><script>
 'use strict';
 const $ = id => document.getElementById(id);
 const labels = {flash:'Internal Flash', sd:'SD Card'};
-let folder = '', busy = false, selected = [], editVolume = '', sequence = 0, activeVolume = '', mounted = {};
+let folder = '', busy = false, selected = [], sequence = 0, activeVolume = '', mounted = {};
 const bytes = n => n === undefined ? 'unknown' : n < 1024 ? n+' B' : n < 1048576 ? (n/1024).toFixed(1)+' KiB' : n < 1073741824 ? (n/1048576).toFixed(1)+' MiB' : (n/1073741824).toFixed(2)+' GiB';
 function url(path='',volume=$('volume').value){return '/fs/'+volume+'/'+path.split('/').map(encodeURIComponent).join('/')}
 function message(text,bad=false){$('message').textContent=text;$('message').classList.toggle('bad',bad)}
@@ -133,27 +133,12 @@ async function upload(){
     selected=[];$('upload').value='';await refresh();
   }catch(e){message(e.message,true)}finally{busyState(false)}
 }
-async function edit(path){
-  if(busy)return;
-  editVolume=$('volume').value;
-  $('editname').textContent='New version on '+labels[editVolume];
-  if(path) $('text').value=await(await api(url(path,editVolume))).text();
-  else {
-    const active=await activeConfig();
-    $('text').value=active.found?await(await api(url(active.path,active.volume))).text():'{}';
-  }
-  $('editerror').textContent='';$('editor').showModal();
+/* Config versions are edited on the settings page and saved as new versions. */
+function edit(path){
+  const q=new URLSearchParams({volume:$('volume').value});
+  if(path)q.set('path',path);
+  location.href='/config?'+q;
 }
-$('save').onclick=async()=>{
-  try{
-    const data=JSON.parse($('text').value);
-    if(!data||Array.isArray(data)||typeof data!=='object')throw Error('JSON root must be an object.');
-    const path=versionName();$('save').disabled=true;
-    await put(path,new Blob([$('text').value],{type:'application/json'}),editVolume);
-    $('editor').close();message('Saved new version '+labels[editVolume]+' /'+path);await refresh();
-  }catch(e){$('editerror').textContent=e.message}finally{$('save').disabled=false}
-};
-$('cancel').onclick=()=>$('editor').close();
 async function play(path,loop){
   const r=await api('/audio/play',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({file:path,loop})});
   await r.json();message((loop?'Looping ':'Playing ')+path+(loop?' (stops after 10 minutes)':''));
@@ -190,7 +175,7 @@ $('cleanupgo').onclick=async()=>{
   }catch(e){$('cleanuperror').textContent=e.message}finally{$('cleanupgo').disabled=false}
 };
 $('cleanupcancel').onclick=()=>$('cleanupdialog').close();
-$('newconfig').onclick=()=>edit().catch(e=>message(e.message,true));
+$('newconfig').onclick=()=>edit();
 $('send').onclick=upload;
 $('upload').onchange=()=>{selected=[];message('Selected '+$('upload').files.length+' file(s).')};
 $('volume').onchange=()=>{folder='';message('');refresh().catch(e=>message(e.message,true))};

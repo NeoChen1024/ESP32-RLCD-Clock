@@ -174,6 +174,23 @@ void power_mgr_set_battery_divider(float ratio)
     sensors_set_batt_divider(ratio);
 }
 
+bool power_mgr_calibrate(float measured_v, power_calibration_t *out)
+{
+    double sum = 0;
+    int n = 0;
+    for (int i = 0; i < 256; ++i) {
+        int raw, mv;
+        if (sensors_read_batt_raw(&raw, &mv)) { sum += mv; ++n; }
+        if (i % 32 == 31) vTaskDelay(pdMS_TO_TICKS(5));
+    }
+    if (!n || sum <= 0) return false;
+    out->pin_mv = sum / n;
+    out->samples = n;
+    out->ratio = measured_v * 1000.0 / out->pin_mv;
+    out->current_ratio = sensors_batt_divider();
+    return true;
+}
+
 /* power calibrate <volts>: the ratio that makes the reading match a meter. */
 static int calibrate(const char *text, FILE *out)
 {
@@ -183,26 +200,18 @@ static int calibrate(const char *text, FILE *out)
         fprintf(out, "usage: power calibrate <measured battery volts, 2.5-4.5>\n");
         return 1;
     }
-    double sum = 0;
-    int n = 0;
-    for (int i = 0; i < 256; ++i) {
-        int raw, mv;
-        if (sensors_read_batt_raw(&raw, &mv)) { sum += mv; ++n; }
-        if (i % 32 == 31) vTaskDelay(pdMS_TO_TICKS(5));
-    }
-    if (!n || sum <= 0) { fprintf(out, "battery ADC unavailable\n"); return 1; }
-    double pin_mv = sum / n;
-    double ratio = measured * 1000.0 / pin_mv;
-    fprintf(out, "pin %.1f mV (mean of %d); old ratio %.3f reads %.3f V\n", pin_mv, n,
-            sensors_batt_divider(), sensors_batt_divider() * pin_mv / 1000.0);
-    if (ratio < POWER_DIVIDER_MIN || ratio > POWER_DIVIDER_MAX) {
-        fprintf(out, "ratio %.3f is outside %.1f-%.1f: check the meter reading\n", ratio,
+    power_calibration_t c;
+    if (!power_mgr_calibrate(measured, &c)) { fprintf(out, "battery ADC unavailable\n"); return 1; }
+    fprintf(out, "pin %.1f mV (mean of %d); old ratio %.3f reads %.3f V\n", c.pin_mv, c.samples,
+            c.current_ratio, c.current_ratio * c.pin_mv / 1000.0);
+    if (c.ratio < POWER_DIVIDER_MIN || c.ratio > POWER_DIVIDER_MAX) {
+        fprintf(out, "ratio %.3f is outside %.1f-%.1f: check the meter reading\n", c.ratio,
                 POWER_DIVIDER_MIN, POWER_DIVIDER_MAX);
         return 1;
     }
-    sensors_set_batt_divider((float)ratio);   /* until the next config reload or reboot */
+    sensors_set_batt_divider((float)c.ratio);   /* until the next config reload or reboot */
     fprintf(out, "ratio %.3f applied until reboot. To keep it, add to a new config version:\n"
-                 "  \"battery_divider\": %.3f\n", ratio, ratio);
+                 "  \"battery_divider\": %.3f\n", c.ratio, c.ratio);
     return 0;
 }
 

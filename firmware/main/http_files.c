@@ -1,5 +1,6 @@
 #include "http_files.h"
 #include "http_events.h"
+#include "http_config.h"
 #include "storage_mgr.h"
 #include "storage_files.h"
 #include "config_mgr.h"
@@ -238,10 +239,14 @@ static esp_err_t commit_staged(httpd_req_t *req, const char *volume, const char 
 {
     char staged[STORAGE_PATH_MAX];
     snprintf(staged, sizeof staged, "%s/.rlcd-txn/upload", root);
-    if (ok && !strncmp(relative, "config/", 7) && !config_mgr_file_valid(staged)) {
-        ok = false; fail_status = "422 Unprocessable Content";
-        fail_text = "invalid config: tz must be a POSIX TZ rule, tz_offset_minutes -840..840, "
-                    "audio_volume 0..100, battery_divider 2.7..3.3, ntp_server a hostname or omitted";
+    if (ok && !strncmp(relative, "config/", 7)) {
+        static char reason[CONFIG_ERROR_MAX + 16];   /* the storage lock is held */
+        char err[CONFIG_ERROR_MAX];
+        if (!config_mgr_file_valid(staged, err)) {
+            ok = false; fail_status = "422 Unprocessable Content";
+            snprintf(reason, sizeof reason, "invalid config: %s", err);
+            fail_text = reason;
+        }
     }
     if (ok && !strncmp(relative, "secrets/", 8) && !wifi_secrets_file_valid(staged)) {
         ok = false; fail_status = "422 Unprocessable Content";
@@ -418,6 +423,7 @@ static esp_err_t cleanup(httpd_req_t *req, const char *volume)
 static esp_err_t perform(httpd_req_t *req)
 {
     if (!strncmp(req->uri, "/events/", 8)) return http_events_perform_locked(req);
+    if (!strncmp(req->uri, "/config/", 8)) return http_config_perform_locked(req);
     if (!strcmp(req->uri, "/fs/") && req->method == HTTP_GET) return volumes(req);
     if (!strcmp(req->uri, "/fs/active") && req->method == HTTP_GET) return active_config(req);
     if (!strcmp(req->uri, "/fs/sd/cleanup") || !strcmp(req->uri, "/fs/flash/cleanup")) {
@@ -510,6 +516,8 @@ bool http_files_register(httpd_handle_t server)
         { .uri = "/events", .method = HTTP_GET, .handler = http_events_page },
         { .uri = "/events/*", .method = HTTP_GET, .handler = enqueue },
         { .uri = "/events/*", .method = HTTP_POST, .handler = enqueue },
+        { .uri = "/config", .method = HTTP_GET, .handler = http_config_page },
+        { .uri = "/config/*", .method = HTTP_POST, .handler = enqueue },
     };
     for (unsigned i = 0; i < sizeof routes / sizeof routes[0]; ++i)
         if (httpd_register_uri_handler(server, &routes[i]) != ESP_OK) goto fail;

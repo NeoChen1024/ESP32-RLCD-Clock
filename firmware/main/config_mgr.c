@@ -17,72 +17,86 @@ static const char *TAG = "config";
 static config_selection_t s_selected;
 static bool s_started;
 
-static bool parse_config(const char *path, config_selection_t *parsed)
+static bool fail(char err[CONFIG_ERROR_MAX], const char *text)
 {
-    if (!storage_validate_file("config/check.json", path)) return false;
-    FILE *f = fopen(path, "rb");
-    if (!f) return false;
-    if (fseek(f, 0, SEEK_END)) { fclose(f); return false; }
-    long length = ftell(f);
-    if (length < 2 || length > STORAGE_JSON_MAX || fseek(f, 0, SEEK_SET)) { fclose(f); return false; }
-    char *buf = malloc((size_t)length + 1);
-    bool ok = buf && fread(buf, 1, length, f) == (size_t)length;
-    if (fclose(f)) ok = false;
-    if (!ok) { free(buf); return false; }
-    buf[length] = 0;
-    cJSON *json = cJSON_ParseWithLengthOpts(buf, (size_t)length + 1, NULL, true);
-    free(buf);
-    if (!cJSON_IsObject(json)) { cJSON_Delete(json); return false; }
+    if (err) snprintf(err, CONFIG_ERROR_MAX, "%s", text);
+    return false;
+}
+
+bool config_mgr_parse(const char *text, size_t length, config_selection_t *parsed,
+                      char err[CONFIG_ERROR_MAX])
+{
+    if (!storage_json_bounded(text, length)) return fail(err, "expected a JSON object (depth <=16)");
+    cJSON *json = cJSON_ParseWithLength(text, length);
+    if (!cJSON_IsObject(json)) { cJSON_Delete(json); return fail(err, "expected a JSON object"); }
     memset(parsed, 0, sizeof *parsed);
+    const char *problem = NULL;
     int offset = 480;
     cJSON *legacy = cJSON_GetObjectItemCaseSensitive(json, "tz_offset_minutes");
     if (legacy) {
         if (!cJSON_IsNumber(legacy) || legacy->valuedouble < -840 || legacy->valuedouble > 840 ||
-            legacy->valuedouble != (int)legacy->valuedouble) { cJSON_Delete(json); return false; }
-        offset = (int)legacy->valuedouble;
+            legacy->valuedouble != (int)legacy->valuedouble)
+            problem = "tz_offset_minutes: whole minutes east of UTC, -840..840";
+        else offset = (int)legacy->valuedouble;
     }
-    if (!tz_rule_fixed(offset, &parsed->tz)) { cJSON_Delete(json); return false; }
+    if (!problem && !tz_rule_fixed(offset, &parsed->tz)) problem = "tz_offset_minutes: unusable offset";
     cJSON *rule = cJSON_GetObjectItemCaseSensitive(json, "tz");
-    if (rule && (!cJSON_IsString(rule) || !rule->valuestring ||
-                 !tz_rule_parse(rule->valuestring, &parsed->tz))) { cJSON_Delete(json); return false; }
+    if (!problem && rule && (!cJSON_IsString(rule) || !rule->valuestring ||
+                             !tz_rule_parse(rule->valuestring, &parsed->tz)))
+        problem = "tz: expected a POSIX TZ rule such as CST-8 or CET-1CEST,M3.5.0,M10.5.0/3";
     parsed->audio_volume = AUDIO_DEFAULT_VOLUME;
     cJSON *volume = cJSON_GetObjectItemCaseSensitive(json, "audio_volume");
-    if (volume) {
+    if (!problem && volume) {
         if (!cJSON_IsNumber(volume) || volume->valuedouble < 0 || volume->valuedouble > 100 ||
-            volume->valuedouble != (int)volume->valuedouble) { cJSON_Delete(json); return false; }
-        parsed->audio_volume = (int)volume->valuedouble;
+            volume->valuedouble != (int)volume->valuedouble)
+            problem = "audio_volume: whole number 0..100";
+        else parsed->audio_volume = (int)volume->valuedouble;
     }
     parsed->battery_divider = POWER_DIVIDER_DEFAULT;
     cJSON *divider = cJSON_GetObjectItemCaseSensitive(json, "battery_divider");
-    if (divider) {
+    if (!problem && divider) {
         if (!cJSON_IsNumber(divider) || divider->valuedouble < POWER_DIVIDER_MIN ||
-            divider->valuedouble > POWER_DIVIDER_MAX) { cJSON_Delete(json); return false; }
-        parsed->battery_divider = (float)divider->valuedouble;
+            divider->valuedouble > POWER_DIVIDER_MAX)
+            problem = "battery_divider: number 2.7..3.3";
+        else parsed->battery_divider = (float)divider->valuedouble;
     }
     cJSON *server = cJSON_GetObjectItemCaseSensitive(json, "ntp_server");
-    if (server && !cJSON_IsNull(server)) {
-        if (!cJSON_IsString(server) || !server->valuestring) { cJSON_Delete(json); return false; }
-        size_t n = strlen(server->valuestring);
-        if (!n || n >= sizeof parsed->ntp_server) { cJSON_Delete(json); return false; }
-        for (const unsigned char *p = (const unsigned char *)server->valuestring; *p; ++p)
+    if (!problem && server && !cJSON_IsNull(server)) {
+        size_t n = cJSON_IsString(server) && server->valuestring ? strlen(server->valuestring) : 0;
+        bool ok = n && n < sizeof parsed->ntp_server;
+        for (const unsigned char *p = ok ? (const unsigned char *)server->valuestring : NULL; p && *p; ++p)
             if (!((*p >= '0' && *p <= '9') || (*p >= 'A' && *p <= 'Z') ||
-                  (*p >= 'a' && *p <= 'z') || *p == '.' || *p == '-')) {
-                cJSON_Delete(json); return false;
-            }
-        memcpy(parsed->ntp_server, server->valuestring, n + 1);
+                  (*p >= 'a' && *p <= 'z') || *p == '.' || *p == '-')) ok = false;
+        if (!ok) problem = "ntp_server: hostname or IPv4 address (letters, digits, . and -), or omitted";
+        else memcpy(parsed->ntp_server, server->valuestring, n + 1);
     }
     cJSON_Delete(json);
-    return true;
+    return problem ? fail(err, problem) : true;
 }
-bool config_mgr_file_valid(const char *path)
+
+static bool parse_config(const char *path, config_selection_t *parsed, char err[CONFIG_ERROR_MAX])
+{
+    FILE *f = fopen(path, "rb");
+    if (!f) return fail(err, "cannot open file");
+    char *buf = malloc(STORAGE_JSON_MAX + 1);
+    size_t length = buf ? fread(buf, 1, STORAGE_JSON_MAX + 1, f) : 0;
+    bool read_ok = buf && !ferror(f);
+    if (fclose(f)) read_ok = false;
+    bool ok = read_ok && length >= 2 && length <= STORAGE_JSON_MAX
+            ? config_mgr_parse(buf, length, parsed, err)
+            : fail(err, "file must be 2 bytes to 16 KiB");
+    free(buf);
+    return ok;
+}
+bool config_mgr_file_valid(const char *path, char err[CONFIG_ERROR_MAX])
 {
     config_selection_t parsed;
-    return parse_config(path, &parsed);
+    return parse_config(path, &parsed, err);
 }
 static bool candidate(const char *path, void *context)
 {
     config_selection_t *parsed = context;
-    return parse_config(path, parsed);
+    return parse_config(path, parsed, NULL);
 }
 bool config_mgr_reload_locked(void)
 {

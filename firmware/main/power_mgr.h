@@ -30,6 +30,15 @@ void power_mgr_note_battery(bool valid, float volts);
 #define POWER_DIVIDER_MAX     3.3f
 /* Config reloads apply the selected (or default) ratio. */
 void power_mgr_set_battery_divider(float ratio);
+typedef struct {
+    double pin_mv;        /* mean calibrated ADC pin voltage */
+    int samples;
+    double ratio;         /* measured / pin voltage */
+    float current_ratio;  /* the ratio in use */
+} power_calibration_t;
+/* Average the ADC and derive the ratio for a meter reading; applies nothing.
+ * false: ADC unavailable. The caller checks the ratio range. */
+bool power_mgr_calibrate(float measured_v, power_calibration_t *out);
 /* CLI: power [status] | calibrate <volts> | low-test [seconds] [wakes] */
 int power_mgr_command(int argc, char **argv, FILE *out);
 #endif

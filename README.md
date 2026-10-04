@@ -106,8 +106,8 @@ Until Wi-Fi is configured, use `wifi connect` on the serial console.
 ### HTTP (port 80)
 
 The homepage `/`, the file manager `/files`, the event editor `/events`,
-`/status` and framebuffer snapshots are served directly. The file and
-audio APIs:
+the settings page `/config`, `/status` and framebuffer snapshots are served
+directly. The file and audio APIs:
 
 ```sh
 curl http://<device>/status
@@ -123,6 +123,7 @@ curl -X POST http://<device>/audio/stop
 curl -X POST -d '{"level":70}' http://<device>/audio/volume       # or {"reset":true}
 curl -X DELETE http://<device>/fs/sd/sounds/alarm.flac
 curl -X POST --data-binary @alarm.json http://<device>/events/preview  # next occurrences
+curl -X POST --data-binary @config.json http://<device>/config/preview # validate a config
 ```
 
 Endpoints are listed in [network](docs/network.md#http-endpoints). File
@@ -157,6 +158,7 @@ trusted LAN only.
   CLI bring-up complete, 1 Hz second-aligned refresh.
 - **Events**: scheduling, ringing, once events, the upcoming list and the
   `/events` web editor work on hardware.
-- **Not yet**: leap-table status on the face, RTC drift calibration, custom icon fonts,
-  low-battery visual polish —
+- **Settings**: the `/config` form editor, low-battery sleep and battery
+  calibration work on hardware.
+- **Not yet**: RTC drift calibration, custom icon fonts, power measurements —
   see [remaining work](docs/roadmap.md#remaining-work).

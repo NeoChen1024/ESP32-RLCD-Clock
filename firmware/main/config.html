@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RLCD Settings</title><link rel="stylesheet" href="/web_style.css"></head><body><main>
+<header><div><div class="brand">RLCD TIME SCALE MONITOR</div><h1>Settings</h1></div><nav aria-label="Main navigation"><a href="/">Display</a><a href="/files">Files</a><a href="/events">Events</a><a href="/config" aria-current="page">Settings</a></nav></header>
+<p class="muted">Saving writes a new, timestamped version to <code>config/</code> on the volume in use; older versions stay available in <a href="/files">Files</a>. The device checks every value before it uses the file.</p>
+<section>
+  <p id="state" class="muted">Loading…</p><p id="override" class="bad" hidden></p><p id="message" role="status" aria-live="polite"></p>
+</section>
+<section>
+  <div class="toolbar" style="justify-content:space-between"><h2 id="basis" style="margin:0">Settings</h2><div class="tabs" role="tablist" style="margin:0"><button role="tab" id="tabform" aria-selected="true">Form</button><button role="tab" id="tabjson" aria-selected="false">JSON</button></div></div>
+  <div id="form" class="form" style="margin-top:16px">
+    <fieldset><legend>Time zone</legend>
+      <label>Region<select id="tzpreset"></select></label>
+      <label>POSIX TZ rule<input id="tz" spellcheck="false" placeholder="CST-8"></label>
+      <p class="muted hint">POSIX offsets count west: <code>CST-8</code> is UTC+8. Daylight-time rules name their start and end, e.g. <code>CET-1CEST,M3.5.0,M10.5.0/3</code>.</p>
+    </fieldset>
+    <fieldset><legend>Time source</legend>
+      <label>NTP server<input id="ntp" spellcheck="false" placeholder="empty: DHCP option 42, then pool.ntp.org"></label>
+    </fieldset>
+    <fieldset><legend>Audio</legend>
+      <label>Volume <span id="volumeout"></span><input id="volume" type="range" min="0" max="100" step="1"></label>
+    </fieldset>
+    <fieldset><legend>Battery</legend>
+      <label>Divider ratio<input id="divider" type="number" min="2.7" max="3.3" step="0.001" placeholder="3.000 (nominal)"></label>
+      <div class="grid">
+        <label>Meter reading (V)<input id="meter" type="number" min="2.5" max="4.5" step="0.01" placeholder="4.12"></label>
+        <div style="align-self:end;margin-bottom:12px"><button id="calibrate">Calculate ratio</button></div>
+      </div>
+      <p class="muted hint">Measure the battery with a meter, enter the reading and calculate: the ratio makes the device's reading match it.</p>
+    </fieldset>
+  </div>
+  <div id="json" hidden style="margin-top:16px"><textarea id="text" spellcheck="false" aria-label="Config JSON"></textarea></div>
+  <div id="preview" class="preview-box" aria-live="polite"></div>
+  <p id="editerror" role="alert"></p>
+  <div class="toolbar"><button class="primary" id="save">Save new version</button><button id="revert">Revert</button></div>
+</section>
+<footer>Unknown keys in the file are kept. A legacy <code>tz_offset_minutes</code> is converted to a rule when the form saves. Serial-console overrides (<code>tz</code>, <code>ntp server</code>, <code>audio volume</code>) take priority until reset.<br>API: <code>POST /config/preview</code> with a config body; <code>POST /config/battery</code> with <code>{"volts": n}</code>.</footer>
+</main><script>
+'use strict';
+const $ = id => document.getElementById(id);
+const labels = {flash:'internal flash', sd:'SD card'};
+const PRESETS = [
+  ['UTC', 'UTC0'],
+  ['Taiwan (UTC+8)', 'CST-8'],
+  ['China, Hong Kong, Singapore, Malaysia (UTC+8)', '<+08>-8'],
+  ['Japan (UTC+9)', 'JST-9'],
+  ['Korea (UTC+9)', 'KST-9'],
+  ['Thailand, Vietnam, Western Indonesia (UTC+7)', '<+07>-7'],
+  ['India (UTC+5:30)', 'IST-5:30'],
+  ['Sydney, Melbourne (AEST/AEDT)', 'AEST-10AEDT,M10.1.0,M4.1.0/3'],
+  ['Auckland (NZST/NZDT)', 'NZST-12NZDT,M9.5.0,M4.1.0/3'],
+  ['London, Dublin, Lisbon (GMT/BST)', 'GMT0BST,M3.5.0/1,M10.5.0'],
+  ['Central Europe (CET/CEST)', 'CET-1CEST,M3.5.0,M10.5.0/3'],
+  ['Eastern Europe (EET/EEST)', 'EET-2EEST,M3.5.0/3,M10.5.0/4'],
+  ['US Eastern (EST/EDT)', 'EST5EDT,M3.2.0,M11.1.0'],
+  ['US Central (CST/CDT)', 'CST6CDT,M3.2.0,M11.1.0'],
+  ['US Mountain (MST/MDT)', 'MST7MDT,M3.2.0,M11.1.0'],
+  ['Arizona (MST)', 'MST7'],
+  ['US Pacific (PST/PDT)', 'PST8PDT,M3.2.0,M11.1.0'],
+];
+const DEFAULT_TZ = '<+08>-8', DEFAULT_VOLUME = 80;
+let active = null, target = null, base = {}, baseText = '{}', tab = 'form', timer = 0, sequence = 0, sequenceSave = 0;
+function message(text,bad=false){$('message').textContent=text;$('message').classList.toggle('bad',bad)}
+async function api(path,options){
+  const r=await fetch(path,options);
+  if(!r.ok){let detail;try{detail=(await r.json()).error}catch{detail=r.statusText}throw Error(r.status+' '+detail)}
+  return r;
+}
+const fsUrl=(volume,path)=>'/fs/'+volume+'/'+path.split('/').map(encodeURIComponent).join('/');
+/* Legacy minutes east of UTC as a fixed POSIX rule, like the device. */
+function legacyRule(minutes){
+  if(!minutes)return 'UTC0';
+  const a=Math.abs(minutes), h=Math.floor(a/60), m=a%60, two=n=>String(n).padStart(2,'0');
+  return '<'+(minutes<0?'-':'+')+two(h)+(m?two(m):'')+'>'+(minutes<0?'':'-')+h+(m?':'+two(m):'');
+}
+function fillPresets(){
+  $('tzpreset').replaceChildren(...PRESETS.map(([l,r])=>new Option(l+'  —  '+r,r)),new Option('Custom rule',''));
+}
+function syncPreset(){
+  const rule=$('tz').value.trim();
+  $('tzpreset').value=PRESETS.some(p=>p[1]===rule)?rule:'';
+}
+function toForm(doc){
+  let rule=typeof doc.tz==='string'?doc.tz:'';
+  if(!rule&&typeof doc.tz_offset_minutes==='number')rule=legacyRule(doc.tz_offset_minutes);
+  $('tz').value=rule||DEFAULT_TZ;syncPreset();
+  $('ntp').value=typeof doc.ntp_server==='string'?doc.ntp_server:'';
+  $('volume').value=typeof doc.audio_volume==='number'?doc.audio_volume:DEFAULT_VOLUME;
+  $('volumeout').textContent=$('volume').value;
+  $('divider').value=typeof doc.battery_divider==='number'?doc.battery_divider:'';
+}
+function fromForm(){
+  const doc={...base};
+  const rule=$('tz').value.trim();
+  doc.tz=rule;delete doc.tz_offset_minutes;
+  const ntp=$('ntp').value.trim();
+  if(ntp)doc.ntp_server=ntp;else delete doc.ntp_server;
+  doc.audio_volume=Number($('volume').value);
+  const divider=$('divider').value.trim();
+  if(divider)doc.battery_divider=Number(divider);else delete doc.battery_divider;
+  const out={};
+  for(const k of ['tz','ntp_server','audio_volume','battery_divider'])if(k in doc)out[k]=doc[k];
+  for(const k in doc)if(!(k in out))out[k]=doc[k];
+  return out;
+}
+function current(){
+  if(tab==='form')return fromForm();
+  const doc=JSON.parse($('text').value);
+  if(!doc||Array.isArray(doc)||typeof doc!=='object')throw Error('JSON root must be an object.');
+  return doc;
+}
+function showTab(next){
+  tab=next;$('editerror').textContent='';
+  $('form').hidden=tab!=='form';$('json').hidden=tab!=='json';
+  $('tabform').setAttribute('aria-selected',tab==='form');$('tabjson').setAttribute('aria-selected',tab==='json');
+}
+function setTab(next){
+  if(next===tab)return;
+  try{
+    if(next==='json')$('text').value=JSON.stringify(fromForm(),null,2);
+    else{const doc=JSON.parse($('text').value);if(!doc||Array.isArray(doc)||typeof doc!=='object')throw Error('JSON root must be an object.');base=doc;toForm(doc)}
+  }catch(e){$('editerror').textContent='Cannot switch: '+e.message;return}
+  showTab(next);schedulePreview();
+}
+function schedulePreview(){clearTimeout(timer);timer=setTimeout(()=>preview().catch(()=>{}),350)}
+async function preview(){
+  const id=++sequence, box=$('preview');
+  let doc;
+  try{doc=current()}catch(e){box.className='preview-box bad';box.textContent=e.message;return}
+  const r=await fetch('/config/preview',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(doc)});
+  let data;try{data=await r.json()}catch{data={error:r.status+' '+r.statusText}}
+  if(id!==sequence)return;
+  if(!r.ok){box.className='preview-box bad';box.textContent='Invalid: '+data.error;return}
+  box.className='preview-box';
+  const t=data.tz, lines=[];
+  lines.push('Time zone '+t.rule+': standard '+t.standard+(t.daylight?', daylight '+t.daylight:', no daylight time'));
+  if(t.local_now)lines.push('Local time now '+t.local_now+(t.daylight?(t.dst_now?' (daylight time)':' (standard time)'):''));
+  lines.push('NTP: '+(data.ntp_server||'DHCP option 42, then pool.ntp.org'));
+  lines.push('Audio volume '+data.audio_volume);
+  lines.push('Battery ratio '+data.battery_divider.toFixed(3)+(data.battery_v!==undefined?' → reads '+data.battery_v.toFixed(2)+' V now':''));
+  box.textContent=lines.join('\n');
+}
+function versionName(){
+  const stamp=new Date().toISOString().replace(/[-:.]/g,'');
+  return 'config/'+stamp+'-'+String(++sequenceSave).padStart(4,'0')+'.json';
+}
+async function load(){
+  active=await(await api('/fs/active')).json();
+  const params=new URLSearchParams(location.search);
+  let volume=params.get('volume'), path=params.get('path');
+  /* Files can open another volume's version; it is saved back there. */
+  target=volume||active.active_volume;
+  if(!path&&target===active.active_volume&&active.found){volume=active.volume;path=active.path}
+  const parts=[];
+  if(!target)parts.push('No mounted storage: mount SD or initialize internal flash first');
+  else if(target!==active.active_volume)parts.push('Saving to '+labels[target]+', which is not in use: the device reads only '+(active.active_volume?labels[active.active_volume]:'a mounted volume'));
+  else parts.push('Saving to '+labels[target]+' (in use)');
+  if(target===active.active_volume)parts.push(active.found?'selected version /'+active.path:'no valid version: defaults apply');
+  $('state').textContent=parts.join(' · ');
+  $('save').disabled=!target;
+  if(volume&&path){
+    baseText=await(await api(fsUrl(volume,path))).text();
+    $('basis').textContent='Based on '+labels[volume]+' /'+path;
+  } else {baseText='{}';$('basis').textContent='Defaults'}
+  try{base=JSON.parse(baseText);if(!base||Array.isArray(base)||typeof base!=='object')throw 0}
+  catch{base={};showTab('json');$('text').value=baseText;schedulePreview();return}
+  showTab('form');toForm(base);schedulePreview();
+  /* CLI overrides win over the file until reset. */
+  try{
+    const s=await(await api('/status')).json(), notes=[];
+    if(s.tz&&s.tz.source==='cli')notes.push('time zone '+s.tz.rule+' (tz reset)');
+    if(s.sntp&&s.sntp.source==='manual')notes.push('NTP server (ntp reset)');
+    if(s.audio&&s.audio.volume_source==='cli')notes.push('audio volume '+s.audio.volume+' (audio volume reset)');
+    $('override').hidden=!notes.length;
+    $('override').textContent=notes.length?'A serial-console override is in effect: '+notes.join(', ')+'.':'';
+  }catch{}
+}
+$('save').onclick=async()=>{
+  try{
+    const doc=current(), path=versionName();
+    $('save').disabled=true;
+    await api(fsUrl(target,path),{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(doc,null,2)+'\n'});
+    message('Saved /'+path+' on '+labels[target]+(target===active.active_volume?' and applied it.':'.'));
+    history.replaceState(null,'',target===active.active_volume?'/config':'/config?volume='+target);await load();
+  }catch(e){$('editerror').textContent=e.message}finally{$('save').disabled=!target}
+};
+$('revert').onclick=()=>{message('');load().catch(e=>message(e.message,true))};
+$('calibrate').onclick=async()=>{
+  const volts=Number($('meter').value);
+  if(!(volts>=2.5&&volts<=4.5)){$('editerror').textContent='Enter the meter reading, 2.5-4.5 V.';return}
+  $('calibrate').disabled=true;$('editerror').textContent='';
+  try{
+    const c=await(await api('/config/battery',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({volts})})).json();
+    if(!c.in_range)throw Error('Ratio '+c.battery_divider+' is outside 2.7-3.3: check the meter reading.');
+    $('divider').value=c.battery_divider.toFixed(3);
+    message('Device read '+c.current_v.toFixed(2)+' V with ratio '+c.current_divider.toFixed(3)+'; ratio '+c.battery_divider.toFixed(3)+' matches '+volts.toFixed(2)+' V. Save to keep it.');
+    schedulePreview();
+  }catch(e){$('editerror').textContent=e.message}finally{$('calibrate').disabled=false}
+};
+$('tzpreset').onchange=()=>{if($('tzpreset').value)$('tz').value=$('tzpreset').value;schedulePreview()};
+$('tz').addEventListener('input',syncPreset);
+$('volume').addEventListener('input',()=>{$('volumeout').textContent=$('volume').value});
+$('form').addEventListener('input',schedulePreview);
+$('text').addEventListener('input',schedulePreview);
+$('tabform').onclick=()=>setTab('form');
+$('tabjson').onclick=()=>setTab('json');
+fillPresets();
+load().catch(e=>message(e.message,true));
+</script></body></html>

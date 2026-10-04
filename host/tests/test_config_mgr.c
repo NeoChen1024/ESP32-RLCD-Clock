@@ -50,7 +50,7 @@ static void selection(const char *volume, const char *path, const char *tz, cons
 int main(void)
 {
     assert(mkdtemp(sd) && mkdtemp(flash));
-    assert(config_mgr_file_valid(REPO_ROOT "/config.json.example"));
+    assert(config_mgr_file_valid(REPO_ROOT "/config.json.example", NULL));
     char dir[180];snprintf(dir,sizeof dir,"%s/config",sd);assert(!mkdir(dir,0700));
     snprintf(dir,sizeof dir,"%s/config",flash);assert(!mkdir(dir,0700));
     put(flash,"20260923T090000000Z.json","{\"tz_offset_minutes\":120,\"ntp_server\":\"time.example.org\"}");

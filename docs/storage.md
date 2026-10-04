@@ -80,7 +80,8 @@ reload the affected selection.
 On the active volume, config file names are compared bytewise in descending
 order, and the first readable, valid version is used. If there is none,
 defaults apply. A valid version on the inactive volume is never used. The
-web editor saves a new UTC-timestamped version and keeps older ones.
+[settings page](#settings-page) saves a new UTC-timestamped version and
+keeps older ones.
 
 | Key | Meaning |
 | --- | --- |
@@ -93,6 +94,28 @@ web editor saves a new UTC-timestamped version and keeps older ones.
 Unknown keys are ignored. Without a usable config the defaults are
 `<+08>-8`, DHCP/pool NTP and volume 80. CLI overrides take priority until
 they are reset. `config.json.example` is a valid starting point.
+
+### Settings page
+
+`/config` edits a config version as a form, with a JSON tab for raw edits.
+It starts from the active volume's selected version, or from the version
+that the file manager's "Edit as new version" opened. Saving PUTs a new
+version through the [file API](#http-file-api) on that same volume.
+
+- The time zone is a region preset or a custom POSIX rule. A legacy
+  `tz_offset_minutes` becomes the equivalent fixed rule and is removed.
+- Unknown keys are preserved; empty NTP and divider fields omit their keys.
+- `POST /config/preview` validates a config body with the same parser as
+  config loading. It returns the field error (422) or the rule's offsets,
+  local time now, NTP server, volume and the battery reading with that
+  divider. Nothing is applied.
+- `POST /config/battery` with `{"volts": n}` returns the divider that
+  matches a meter reading ([power](power.md#calibration)). Nothing is
+  applied until a version containing it is saved.
+- The page warns while a serial-console override for the time zone, NTP
+  server or volume is in effect.
+
+Both endpoints run on the file worker under the storage mutex.
 
 ### Cleanup
 
