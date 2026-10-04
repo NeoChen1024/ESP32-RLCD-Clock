@@ -39,8 +39,8 @@ The hash detects file damage; it does not authenticate the source.
   volume mount changes reselect the table. The file rules are in
   [storage](storage.md#managed-files).
 - **Expiry:** an expired table keeps its last TAI−UTC value. `/status` and
-  `leap status` judge expiry only while time is valid. The face does not
-  yet mark an expired or missing table.
+  `leap status` judge expiry only while time is valid.
+- **Face:** see [display](#display).
 
 ## Local time
 
@@ -153,6 +153,15 @@ time state is INVALID. The top-bar label adds detail:
 | `RTC HOLD` | RTC_HOLD | Over 24 h without a sync. |
 | `SYNC...` or `BOOT UNS` | INVALID | Waiting for the first time source. |
 | `TIME UNS` | INVALID | Time was obtained but has since failed its checks. |
+
+The leap table is marked only when it needs attention (`leap_state_t` in
+`clock_model_t`):
+
+| Table | Face |
+| --- | --- |
+| Verified and current | No marker |
+| Expired (judged only while time is valid) | `MJDTAI*` and `GPS*` labels, `LEAP EXP` at the bottom right |
+| None: built-in 37 s | `leap bi` at the bottom right |
 
 ## Diagnostics
 

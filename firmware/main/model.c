@@ -128,6 +128,11 @@ void time_model_now(clock_model_t *m)
     model_tz_get(&rule, NULL);
     m->tz_offset_min = tz_rule_offset_minutes(&rule, unix_s, NULL);
     m->tai_minus_utc_s = model_tai_minus_utc(unix_s);
+    model_leap_info_t leap;
+    model_leap_info(&leap);
+    m->leap = !leap.loaded ? LEAP_BUILTIN
+            : m->time_valid && unix_s >= leap.expires_unix_s ? LEAP_TABLE_EXPIRED
+            : LEAP_TABLE_CURRENT;
 
     m->event_count = (uint8_t)events_mgr_upcoming(m->events);
     m->ntp_age_s = s.ntp_age_s;

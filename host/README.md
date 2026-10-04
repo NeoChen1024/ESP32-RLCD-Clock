@@ -54,6 +54,10 @@ host/build/rlcd_host --events DIR --tz CST-8 --at 2026-10-02T07:40:00 --png out.
 `--events` loads `<name>.json` event files from a directory into the
 upcoming list, reporting invalid files on stderr. `--tz` replaces the system
 zone with a POSIX TZ rule, and `--at` starts the clock at that local time.
+`--leap FILE` takes TAI−UTC from a verified `leap-seconds.list` (for example
+`/usr/share/zoneinfo/leap-seconds.list`); without it the face uses the
+built-in value and shows `leap bi`, and an expired table shows the
+[expiry markers](../docs/time.md#display).
 
 The PBM/PNG paths do not initialize the SDL video subsystem, so they work on
 no-display machines without setting `SDL_VIDEODRIVER`.

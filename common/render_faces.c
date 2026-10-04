@@ -193,6 +193,8 @@ static void render_face_single(u8g2_t *g, const clock_model_t *m)
 
     /* ---- Time-scale rows ---- */
     int y = 142;
+    /* TAI and GPS depend on TAI-UTC: '*' marks values from an expired table. */
+    bool leap_expired = m->time_valid && m->leap == LEAP_TABLE_EXPIRED;
 
     /* ISO week date (own row) */
     u8g2_SetFont(g, FONT_MONO);
@@ -207,7 +209,7 @@ static void render_face_single(u8g2_t *g, const clock_model_t *m)
     y += 30;
     if (m->time_valid) {
         char mjdbuf[24]; fmt_mjd_tai(m, mjdbuf, sizeof mjdbuf);
-        draw_label_value(g, y, "MJDTAI", mjdbuf);
+        draw_label_value(g, y, leap_expired ? "MJDTAI*" : "MJDTAI", mjdbuf);
     } else {
         draw_scale_placeholder(g, y, "MJDTAI", "--------.-------");
     }
@@ -216,7 +218,7 @@ static void render_face_single(u8g2_t *g, const clock_model_t *m)
     y += 30;
     if (m->time_valid) {
         char gpsbuf[24]; fmt_gps(m, gpsbuf, sizeof gpsbuf);
-        draw_label_value(g, y, "GPS", gpsbuf);
+        draw_label_value(g, y, leap_expired ? "GPS*" : "GPS", gpsbuf);
     } else {
         draw_scale_placeholder(g, y, "GPS", "W---- TOW------");
     }
@@ -245,6 +247,9 @@ static void render_face_single(u8g2_t *g, const clock_model_t *m)
     snprintf(tel2, sizeof tel2, "ntp +%lus   wifi %d dBm",
              (unsigned long)m->ntp_age_s, m->wifi_rssi_dbm);
     u8g2_DrawStr(g, 4, 297, tel2);
+    /* Leap table status only when it needs attention. */
+    if (leap_expired) draw_str_right(g, RIGHT_X, 297, "LEAP EXP");
+    else if (m->leap == LEAP_BUILTIN) draw_str_right(g, RIGHT_X, 297, "leap bi");
 }
 
 void render_face(u8g2_t *g, const clock_model_t *m)

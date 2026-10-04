@@ -38,4 +38,28 @@ int main(int argc, char **argv)
     render_face(&g, &m);
     assert(!memcmp(first, u8g2_GetBufferPtr(&g), sizeof first));
     puts("untrusted civil/UTC/ISO/MJD/GPS fields are masked");
+
+    /* Leap markers: nothing for a current table, '*' and LEAP EXP when it
+     * has expired, "leap bi" for the built-in value. */
+    uint8_t current[sizeof first], expired[sizeof first];
+    m.leap = LEAP_TABLE_CURRENT;
+    render_face(&g, &m);
+    memcpy(current, u8g2_GetBufferPtr(&g), sizeof current);
+    m.leap = LEAP_TABLE_EXPIRED;
+    render_face(&g, &m);
+    memcpy(expired, u8g2_GetBufferPtr(&g), sizeof expired);
+    assert(memcmp(current, expired, sizeof current));
+    m.leap = LEAP_BUILTIN;
+    render_face(&g, &m);
+    assert(memcmp(current, u8g2_GetBufferPtr(&g), sizeof current));
+    assert(memcmp(expired, u8g2_GetBufferPtr(&g), sizeof expired));
+    /* Expiry is not judged without valid time. */
+    m.time_valid = false;
+    m.leap = LEAP_TABLE_CURRENT;
+    render_face(&g, &m);
+    memcpy(current, u8g2_GetBufferPtr(&g), sizeof current);
+    m.leap = LEAP_TABLE_EXPIRED;
+    render_face(&g, &m);
+    assert(!memcmp(current, u8g2_GetBufferPtr(&g), sizeof current));
+    puts("leap markers follow the table state");
 }

@@ -1,6 +1,7 @@
 #define _DEFAULT_SOURCE
 #include "sdl3_backend.h"
 #include "event_file.h"
+#include "leap_table.h"
 #include "time_model.h"
 #include "render_faces.h"
 #include "u8g2.h"
@@ -28,10 +29,11 @@ static void usage(FILE *out, const char *program)
     fprintf(out,
             "Usage: %s [--scale N] [--pbm PATH] [--bmp PATH] [--png PATH]\n"
             "          [--events DIR] [--tz RULE] [--at YYYY-MM-DDTHH:MM:SS]\n"
+            "          [--leap FILE]\n"
             "       %s --help\n"
             "--events reads <name>.json event files from DIR into the upcoming list.\n"
             "--tz sets a POSIX TZ rule instead of the system zone; --at starts the\n"
-            "clock at that local time.\n",
+            "clock at that local time. --leap uses a leap-seconds.list for TAI-UTC.\n",
             program, program);
 }
 
@@ -41,6 +43,8 @@ typedef struct {
     tz_rule_t tz;
     int64_t clock_offset_ms;
     const char *events_dir;
+    bool have_leap;
+    leap_table_t leap;
     int event_count;
     event_t events[EVENTS_MAX];
 } sim_world_t;
@@ -83,6 +87,10 @@ static void apply_world(clock_model_t *m, const sim_world_t *w)
     tz_rule_t tz = w->tz;
     if (w->have_tz) m->tz_offset_min = tz_rule_offset_minutes(&w->tz, unix_s, NULL);
     else tz_rule_fixed(m->tz_offset_min, &tz);
+    if (w->have_leap) {
+        m->tai_minus_utc_s = leap_table_tai_minus_utc(&w->leap, unix_s);
+        m->leap = unix_s >= w->leap.expires_unix_s ? LEAP_TABLE_EXPIRED : LEAP_TABLE_CURRENT;
+    }
     m->event_count = (uint8_t)event_upcoming(w->events, w->event_count, &tz, unix_s,
                                              m->events, FACE_EVENTS_MAX);
 }
@@ -196,6 +204,13 @@ int main(int argc, char **argv)
                 return 2;
             }
             world.have_tz = true;
+            ++i;
+        } else if (strcmp(argv[i], "--leap") == 0) {
+            if (i + 1 >= argc || !leap_table_load(argv[i + 1], &world.leap)) {
+                fprintf(stderr, "--leap expects a verified leap-seconds.list\n");
+                return 2;
+            }
+            world.have_leap = true;
             ++i;
         } else if (strcmp(argv[i], "--at") == 0) {
             if (i + 1 >= argc) {

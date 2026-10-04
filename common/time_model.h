@@ -39,6 +39,14 @@ typedef enum {
     SYNC_TIME_UNSAFE,   /* INVALID: time lost or failed its sanity checks */
 } sync_state_t;
 
+/* Source of tai_minus_utc_s, for the face's leap markers. Expiry is judged
+ * only while time is valid. */
+typedef enum {
+    LEAP_TABLE_CURRENT = 0, /* verified leap-seconds.list, not expired */
+    LEAP_BUILTIN,           /* no table: TAI_MINUS_UTC_BUILTIN_S */
+    LEAP_TABLE_EXPIRED,     /* verified table past its expiry; last value held */
+} leap_state_t;
+
 typedef struct {
     int64_t  unix_ms;
     bool     time_valid;      /* TRUSTED or RTC_HOLD: show time, run events */
@@ -52,6 +60,7 @@ typedef struct {
     bool     batt_valid;      /* this frame's ADC read succeeded */
     int      tz_offset_min;   /* local offset east of UTC at unix_ms */
     int      tai_minus_utc_s; /* TAI−UTC at unix_ms */
+    leap_state_t leap;
     uint8_t  event_count;     /* upcoming-list entries, shown only with time_valid */
     face_event_t events[FACE_EVENTS_MAX];
 } clock_model_t;

@@ -9,7 +9,7 @@
  */
 
 /* Fill model from the host system clock and local zone (always trusted /
- * NTP_OK, built-in TAI−UTC). */
+ * NTP_OK, built-in TAI−UTC; main.c applies --leap). */
 void time_model_now(clock_model_t *m)
 {
     struct timespec ts;
@@ -29,4 +29,5 @@ void time_model_now(clock_model_t *m)
     localtime_r(&t, &tm_local);
     m->tz_offset_min = (int)(tm_local.tm_gmtoff / 60);  /* seconds east of UTC */
     m->tai_minus_utc_s = TAI_MINUS_UTC_BUILTIN_S;
+    m->leap = LEAP_BUILTIN;
 }
