@@ -1,28 +1,28 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>RLCD File Manager</title><link rel="stylesheet" href="/web_style.css"></head><body><main>
-<header><div><div class="brand">RLCD TIME SCALE MONITOR</div><h1>Configuration &amp; sounds</h1></div><nav aria-label="Main navigation"><a href="/">Display</a><a href="/files" aria-current="page">Files</a><a href="/events">Events</a><a href="/config">Settings</a></nav></header>
-<p class="muted">Keep dated configuration versions, Wi-Fi networks and sounds. The device uses only one volume: the SD card while it is mounted, otherwise internal flash. The other volume can still be managed, and “Send to” copies a file across.</p>
+<title>Files · RLCD Time Scale Monitor</title><link rel="stylesheet" href="/web_style.css"></head><body><main>
+<header><div><div class="brand">RLCD TIME SCALE MONITOR</div><h1>Files</h1></div><nav aria-label="Main navigation"><a href="/">Display</a><a href="/files" aria-current="page">Files</a><a href="/events">Events</a><a href="/config">Settings</a></nav></header>
+<p class="muted">Config versions, events, sounds, Wi-Fi secrets, and leap tables on both volumes. The device reads only the active volume: the SD card while mounted, otherwise internal flash. Both volumes can be managed here, and files can be copied between them.</p>
 <section>
   <div class="toolbar"><label for="volume">Storage</label><select id="volume" aria-label="Storage volume"></select><button id="refresh">Refresh</button></div>
-  <p id="space" class="muted">Loading storage…</p><p id="active" class="muted">Checking selected configuration…</p>
+  <p id="space" class="muted">Loading storage…</p><p id="active" class="muted">Loading active configuration…</p>
 </section>
 <section>
-  <h2>Upload files</h2><div id="drop"><strong>Drop files here</strong><div><input id="upload" type="file" multiple accept=".json,.wav,.flac,.list" aria-label="Choose JSON, WAV, FLAC, wifi.json or leap-seconds.list files"></div><button class="primary" id="send">Upload files</button></div>
-  <p class="muted">JSON files become new, timestamped versions in <code>config/</code> (16 KiB each), or replace same-named event files while <code>events/</code> is open. WAV and FLAC files go into <code>sounds/</code> (64 MiB each). Sound names use ASCII letters, numbers, spaces, underscores, hyphens and periods. An IERS <code>leap-seconds.list</code> replaces <code>time/leap-seconds.list</code> only if its SHA-1 line verifies. A file named <code>wifi.json</code> replaces the write-only <code>secrets/wifi.json</code>; it cannot be downloaded or edited here.</p>
+  <h2>Upload files</h2><div id="drop"><strong>Drop files here</strong><div><input id="upload" type="file" multiple accept=".json,.wav,.flac,.list" aria-label="Choose JSON, WAV, FLAC, wifi.json or leap-seconds.list files"></div><button class="primary" id="send">Upload</button></div>
+  <p class="muted">JSON files become timestamped config versions in <code>config/</code> (16 KiB max each), or replace same-named event files while <code>events/</code> is open. WAV and FLAC files go to <code>sounds/</code> (64 MiB max each); sound names allow ASCII letters, digits, spaces, underscores, hyphens, and periods. An IERS <code>leap-seconds.list</code> replaces <code>time/leap-seconds.list</code> only if its SHA-1 line verifies. <code>wifi.json</code> replaces <code>secrets/wifi.json</code>, which is write-only and cannot be downloaded or edited here.</p>
   <progress id="progress" value="0" max="100" aria-label="Upload progress"></progress><p id="message" role="status" aria-live="polite"></p>
 </section>
 <section>
-  <div class="toolbar"><h2 id="heading" style="margin:0;flex:1">Files</h2><button id="up" hidden>Back to root</button><button id="stopaudio">Stop audio</button><button id="cleanup">Clean up old versions</button><button id="newconfig">New config version</button></div>
+  <div class="toolbar"><h2 id="heading" style="margin:0;flex:1">Files</h2><button id="up" hidden>Back to root</button><button id="stopaudio">Stop audio</button><button id="cleanup">Clean up old versions</button><button id="newconfig">New config</button></div>
   <div class="tablewrap"><table><thead><tr><th>Name</th><th>Size</th><th>Actions</th></tr></thead><tbody id="rows"></tbody></table></div>
 </section>
-<footer>Versions sort by filename; use UTC timestamp names for chronological order. Old versions remain available until you delete them. Unmount SD in the serial console before removing the card.<br>API: <code>GET /fs/active</code> shows the selected version. Use <code>/fs/flash/…</code> or <code>/fs/sd/…</code> for GET, PUT and DELETE.</footer>
+<footer>Config versions are ordered by filename; use UTC timestamp names to keep them chronological. Old versions stay until deleted. Unmount the SD card from the serial console before removing it.<br>API: <code>GET /fs/active</code> returns the active volume and selected config. Files are accessed at <code>/fs/sd/…</code> or <code>/fs/flash/…</code> with GET, PUT, and DELETE.</footer>
 
 <dialog id="cleanupdialog"><h2 id="cleanupname"></h2><p id="cleanupnote" class="muted"></p><ul id="cleanuplist"></ul><p id="cleanuperror" role="alert"></p><div class="toolbar"><button class="danger" id="cleanupgo">Delete older versions</button><button id="cleanupcancel">Cancel</button></div></dialog>
 </main><script>
 'use strict';
 const $ = id => document.getElementById(id);
-const labels = {flash:'Internal Flash', sd:'SD Card'};
+const labels = {flash:'internal flash', sd:'SD card'};
 let folder = '', busy = false, selected = [], sequence = 0, activeVolume = '', mounted = {};
 const bytes = n => n === undefined ? 'unknown' : n < 1024 ? n+' B' : n < 1048576 ? (n/1024).toFixed(1)+' KiB' : n < 1073741824 ? (n/1048576).toFixed(1)+' MiB' : (n/1073741824).toFixed(2)+' GiB';
 function url(path='',volume=$('volume').value){return '/fs/'+volume+'/'+path.split('/').map(encodeURIComponent).join('/')}
@@ -39,10 +39,15 @@ function busyState(value){
 }
 async function activeConfig(){
   const state=await(await api('/fs/active')).json();
-  $('active').textContent='In use: '+(state.active_volume?labels[state.active_volume]:'no volume')+' · Config '+(state.found?'/'+state.path:'defaults')+' · TZ '+state.tz+' · NTP '+(state.ntp_server||'DHCP/fallback')+' · Volume '+state.audio_volume;
+  let text='Active: '+(state.active_volume?labels[state.active_volume]:'none')+
+    ' · config: '+(state.found?'/'+state.path:'defaults')+
+    ' · time zone: '+state.tz+
+    ' · NTP: '+(state.ntp_server||'DHCP / pool.ntp.org')+
+    ' · audio: '+state.audio_volume;
   const wifi=state.wifi_secrets;
-  $('active').textContent+=' · Wi-Fi '+(wifi.volume?wifi.networks+' known network'+(wifi.networks===1?'':'s'):'no secrets/wifi.json');
-  $('active').textContent+=' · Leap table '+(state.leap.volume==='builtin'?'built-in':'expires '+new Date(state.leap.expires_unix*1000).toISOString().slice(0,10));
+  text+=' · Wi-Fi: '+(wifi.volume?wifi.networks+' saved network'+(wifi.networks===1?'':'s'):'no secrets/wifi.json');
+  text+=' · leap table: '+(state.leap.volume==='builtin'?'built-in':'expires '+new Date(state.leap.expires_unix*1000).toISOString().slice(0,10));
+  $('active').textContent=text;
   return state;
 }
 async function volumes(){
@@ -53,12 +58,12 @@ async function volumes(){
     const option=document.createElement('option');option.value=v.name;
     if(v.active)activeVolume=v.name;
     mounted[v.name]=v.mounted;
-    option.textContent=(labels[v.name]||v.name)+(v.active?' (in use)':v.mounted?' (inactive)':' (not mounted)');
+    option.textContent=(labels[v.name]||v.name)+(v.active?' (active)':v.mounted?' (inactive)':' (not mounted)');
     option.disabled=!v.mounted;$('volume').append(option);
   }
   const active=data.volumes.find(v=>v.name===old&&v.mounted)||data.volumes.find(v=>v.active)||data.volumes.find(v=>v.mounted);
-  if(active){$('volume').value=active.name;$('space').textContent='Available '+bytes(active.free_bytes)+' / '+bytes(active.total_bytes)+' · '+active.mount}
-  else $('space').textContent='No mounted storage. Mount SD or initialize internal flash from the serial console.';
+  if(active){$('volume').value=active.name;$('space').textContent='Free '+bytes(active.free_bytes)+' of '+bytes(active.total_bytes)+', mounted at '+active.mount}
+  else $('space').textContent='No mounted storage. Mount the SD card or initialize internal flash from the serial console.';
   await activeConfig();
   return !!active;
 }
@@ -68,7 +73,8 @@ function button(label,action,klass=''){
 }
 async function list(){
   const data=await(await api(url(folder))).json();
-  $('heading').textContent=(labels[$('volume').value]||'')+' /'+folder;
+  const volumeLabel=labels[$('volume').value]||'';
+  $('heading').textContent=folder?volumeLabel+' / '+folder.replace(/\/$/,''):volumeLabel;
   $('up').hidden=!folder;$('rows').replaceChildren();
   for(const entry of data.entries){
     const tr=document.createElement('tr'), name=document.createElement('td'),size=document.createElement('td'),actions=document.createElement('td');
@@ -79,23 +85,23 @@ async function list(){
       const path=folder+entry.name;
       if(folder==='secrets/'){const note=document.createElement('span');note.className='muted';note.textContent='Write-only';actions.append(note)}
       else{const link=document.createElement('a');link.href=url(path);link.textContent='Download';link.download=entry.name;actions.append(link)}
-      if(folder==='config/') actions.append(button('Edit as new version',()=>edit(path)));
+      if(folder==='config/') actions.append(button('Edit copy',()=>edit(path)));
       /* Playback always reads the volume in use. */
       if(folder==='sounds/'&&$('volume').value===activeVolume){
         actions.append(button('Play',()=>play(path,false)));
         actions.append(button('Loop',()=>play(path,true)));
       }
       const other=$('volume').value==='sd'?'flash':'sd';
-      if(mounted[other])actions.append(button('Send to '+labels[other],()=>send(path,$('volume').value,other)));
+      if(mounted[other])actions.append(button('Copy to '+labels[other],()=>send(path,$('volume').value,other)));
       actions.append(button('Delete',async()=>{
-        if(busy||!confirm('Delete '+labels[$('volume').value]+' /'+path+'?'))return;
-        await api(url(path),{method:'DELETE'});message('Deleted '+path);await refresh();
+        if(busy||!confirm('Delete '+path+' from '+labels[$('volume').value]+'?'))return;
+        await api(url(path),{method:'DELETE'});message('Deleted '+path+'.');await refresh();
       },'danger'));
     }
     tr.append(name,size,actions);$('rows').append(tr);
   }
-  if(!data.entries.length){const tr=document.createElement('tr'),td=document.createElement('td');td.colSpan=3;td.className='empty';td.textContent='No files here yet.';tr.append(td);$('rows').append(tr)}
-  if(data.truncated)message('Showing the newest 256 files in this directory.',true);
+  if(!data.entries.length){const tr=document.createElement('tr'),td=document.createElement('td');td.colSpan=3;td.className='empty';td.textContent='This directory is empty.';tr.append(td);$('rows').append(tr)}
+  if(data.truncated)message('Showing the last 256 files by name in this directory.',true);
 }
 async function refresh(){if(await volumes())await list();else $('rows').replaceChildren()}
 function versionName(){
@@ -107,15 +113,15 @@ function put(path,body,volume){
     const x=new XMLHttpRequest();x.open('PUT',url(path,volume));x.timeout=125000;
     x.upload.onprogress=e=>{if(e.lengthComputable)$('progress').value=e.loaded/e.total*100};
     x.onload=()=>{if(x.status>=200&&x.status<300)resolve();else{let detail=x.statusText;try{detail=JSON.parse(x.responseText).error}catch{}reject(Error(x.status+' '+detail))}};
-    x.onerror=()=>reject(Error('Network interrupted. Refresh to check the files.'));
-    x.ontimeout=()=>reject(Error('Upload timed out. Refresh to check the files.'));
+    x.onerror=()=>reject(Error('Network error. Refresh to see what was saved.'));
+    x.ontimeout=()=>reject(Error('Upload timed out. Refresh to see what was saved.'));
     x.send(body);
   });
 }
 async function upload(){
   if(busy)return;
   const files=selected.length?selected:[...$('upload').files];
-  if(!files.length){message('Choose files first.',true);return}
+  if(!files.length){message('Choose one or more files.',true);return}
   const volume=$('volume').value;busyState(true);
   try{
     for(const file of files){
@@ -125,11 +131,11 @@ async function upload(){
       else if(file.name.toLowerCase().endsWith('.json'))path=versionName();
       else if(file.name.endsWith('.wav')||file.name.endsWith('.flac'))path='sounds/'+file.name;
       else if(file.name==='leap-seconds.list')path='time/leap-seconds.list';
-      else throw Error('Unsupported file: '+file.name);
+      else throw Error('Unsupported file type: '+file.name);
       message('Uploading '+file.name+' to '+path);$('progress').value=0;
       await put(path,file,volume);
     }
-    message('Saved '+files.length+' file'+(files.length===1?'':'s')+'.');
+    message('Uploaded '+files.length+' file'+(files.length===1?'':'s')+'.');
     selected=[];$('upload').value='';await refresh();
   }catch(e){message(e.message,true)}finally{busyState(false)}
 }
@@ -142,17 +148,17 @@ function edit(path){
 async function play(path,loop){
   const r=await api('/audio/play',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({file:path,loop})});
   await r.json();message((loop?'Looping ':'Playing ')+path+(loop?' (stops after 10 minutes)':''));
-  setTimeout(()=>api('/audio').then(r=>r.json()).then(a=>{if(a.error)message('Audio: '+a.error,true)}).catch(()=>{}),1500);
+  setTimeout(()=>api('/audio').then(r=>r.json()).then(a=>{if(a.error)message('Playback error: '+a.error,true)}).catch(()=>{}),1500);
 }
 async function send(path,from,to){
   if(busy)return;busyState(true);
   try{
     message('Copying '+path+' to '+labels[to]+'…');
     await api('/fs/copy',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({from,to,path})});
-    message('Copied '+path+' to '+labels[to]+(to===activeVolume?' (in use; settings reloaded)':'')+'.');
+    message('Copied '+path+' to '+labels[to]+(to===activeVolume?' (active; settings reloaded).':'.'));
   }catch(e){message(e.message,true)}finally{busyState(false)}
 }
-$('stopaudio').onclick=()=>api('/audio/stop',{method:'POST'}).then(()=>message('Audio stopped.')).catch(e=>message(e.message,true));
+$('stopaudio').onclick=()=>api('/audio/stop',{method:'POST'}).then(()=>message('Playback stopped.')).catch(e=>message(e.message,true));
 let cleanupVolume='';
 function cleanupItems(items){
   $('cleanuplist').replaceChildren(...items.map(path=>{const li=document.createElement('li');li.textContent=path;return li}));
@@ -161,8 +167,8 @@ async function cleanupPreview(){
   if(busy)return;
   cleanupVolume=$('volume').value;
   const plan=await(await api('/fs/'+cleanupVolume+'/cleanup')).json();
-  $('cleanupname').textContent='Clean up '+labels[cleanupVolume]+' config versions';
-  $('cleanupnote').textContent=plan.note||(plan.remove.length?'Keeps '+plan.kept+' and any newer files. These older versions will be deleted:':'Nothing to delete: '+plan.kept+' is the oldest version kept.');
+  $('cleanupname').textContent='Clean up config versions on '+labels[cleanupVolume];
+  $('cleanupnote').textContent=plan.note||(plan.remove.length?'Keeps '+plan.kept+' and any newer files. These older versions will be deleted:':'No versions older than '+plan.kept+' to delete.');
   cleanupItems(plan.remove);$('cleanuperror').textContent='';
   $('cleanupgo').hidden=!plan.remove.length;$('cleanupdialog').showModal();
 }
@@ -171,18 +177,18 @@ $('cleanupgo').onclick=async()=>{
   $('cleanupgo').disabled=true;
   try{
     const result=await(await api('/fs/'+cleanupVolume+'/cleanup',{method:'POST'})).json();
-    $('cleanupdialog').close();message('Deleted '+result.removed.length+' older version'+(result.removed.length===1?'':'s')+'; kept '+result.kept+'.');await refresh();
+    $('cleanupdialog').close();message('Deleted '+result.removed.length+' older version'+(result.removed.length===1?'':'s')+' (kept '+result.kept+').');await refresh();
   }catch(e){$('cleanuperror').textContent=e.message}finally{$('cleanupgo').disabled=false}
 };
 $('cleanupcancel').onclick=()=>$('cleanupdialog').close();
 $('newconfig').onclick=()=>edit();
 $('send').onclick=upload;
-$('upload').onchange=()=>{selected=[];message('Selected '+$('upload').files.length+' file(s).')};
+$('upload').onchange=()=>{selected=[];const n=$('upload').files.length;message(n?'Selected '+n+' file'+(n===1?'':'s')+'.':'');};
 $('volume').onchange=()=>{folder='';message('');refresh().catch(e=>message(e.message,true))};
 $('refresh').onclick=()=>refresh().catch(e=>message(e.message,true));
 $('up').onclick=()=>{folder='';list().catch(e=>message(e.message,true))};
 $('drop').ondragover=e=>{e.preventDefault();if(!busy)$('drop').classList.add('over')};
 $('drop').ondragleave=()=>$('drop').classList.remove('over');
-$('drop').ondrop=e=>{e.preventDefault();$('drop').classList.remove('over');if(busy)return;selected=[...e.dataTransfer.files];message('Selected '+selected.length+' file(s). Click Upload files to start.')};
+$('drop').ondrop=e=>{e.preventDefault();$('drop').classList.remove('over');if(busy)return;selected=[...e.dataTransfer.files];message('Selected '+selected.length+' file'+(selected.length===1?'':'s')+'. Click Upload to start.');};
 refresh().catch(e=>message(e.message,true));
 </script></body></html>

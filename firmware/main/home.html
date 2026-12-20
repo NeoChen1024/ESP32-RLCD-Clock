@@ -1,10 +1,62 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="refresh" content="5"><title>RLCD Time Scale Monitor</title><link rel="stylesheet" href="/web_style.css"></head>
+<title>Display · RLCD Time Scale Monitor</title><link rel="stylesheet" href="/web_style.css"></head>
 <body><main>
-<header><div><div class="brand">RLCD TIME SCALE MONITOR</div><h1>Live display</h1></div><nav aria-label="Main navigation"><a href="/" aria-current="page">Display</a><a href="/files">Files</a><a href="/events">Events</a><a href="/config">Settings</a></nav></header>
-<p class="muted">A live preview of the instrument's 400 × 300 reflective display. This page refreshes every five seconds.</p>
-<section><div class="readout"><div><span>WIFI</span> <strong id="wifi">Loading…</strong></div><div><span>FACE</span> <strong id="face">Loading…</strong></div><div><span>TIME SOURCE</span> <strong id="source">Loading…</strong></div><div><span>TRUST</span> <strong id="trust">Loading…</strong></div></div></section>
-<section><h2>Panel snapshot</h2><figure class="preview"><img src="/snapshot.bmp" width="400" height="300" alt="Current RLCD panel snapshot"></figure></section>
-<footer><a href="/status">Status JSON</a> · <a href="/snapshot.pbm">Download PBM</a> · <a href="/snapshot.bmp">Download BMP</a></footer>
-</main><script>fetch('/status').then(r=>r.json()).then(s=>{document.getElementById('wifi').textContent=s.wifi.state;document.getElementById('source').textContent=s.sntp.rtc_seeded&&!s.sntp.synced?'RTC holdover':s.sntp.source;document.getElementById('trust').textContent={trusted:'trusted',rtc_hold:'RTC hold (no sync for over 24 h)',invalid:'invalid'}[s.sntp.time_state]||s.sntp.time_state;document.getElementById('face').textContent=s.face?s.face.name+(s.face.name==='router'&&s.router?' ('+(s.router.connected?'live':s.router.snapshot?'offline':s.router.error||'waiting')+')':''):''}).catch(()=>{document.getElementById('wifi').textContent='unavailable'})</script></body></html>
+<header><div><div class="brand">RLCD TIME SCALE MONITOR</div><h1>Display</h1></div><nav aria-label="Main navigation"><a href="/" aria-current="page">Display</a><a href="/files">Files</a><a href="/events">Events</a><a href="/config">Settings</a></nav></header>
+<p class="muted">Preview of the 400 × 300 reflective panel. Updates every 5 seconds.</p>
+<section><div class="readout"><div><span>Wi-Fi</span> <strong id="wifi">Loading…</strong></div><div><span>Face</span> <strong id="face">Loading…</strong></div><div><span>Time source</span> <strong id="source">Loading…</strong></div><div><span>Trust</span> <strong id="trust">Loading…</strong></div></div></section>
+<section><h2>Snapshot</h2><figure class="preview"><img id="panel" src="/snapshot.bmp" width="400" height="300" alt="Current reflective LCD panel"></figure></section>
+<footer><a href="/status">Status (JSON)</a> · <a href="/snapshot.pbm">Snapshot (PBM)</a> · <a href="/snapshot.bmp">Snapshot (BMP)</a></footer>
+</main><script>
+'use strict';
+const $ = id => document.getElementById(id);
+const trustText = {trusted:'trusted', rtc_hold:'RTC hold (no sync > 24 h)', invalid:'invalid'};
+const sourceText = {manual:'manual', config:'config', dhcp:'DHCP', fallback:'pool fallback'};
+const panel = $('panel');
+const REFRESH_MS = 5000;
+let lastFrame = null, snapshotUrl = null, busy = false;
+function renderReadout(s){
+  $('wifi').textContent = s.wifi.state;
+  $('source').textContent = s.sntp.rtc_seeded && !s.sntp.synced ? 'RTC holdover' : (sourceText[s.sntp.source] || s.sntp.source);
+  $('trust').textContent = trustText[s.sntp.time_state] || s.sntp.time_state;
+  let face = s.face ? s.face.name : '';
+  if(face === 'router' && s.router){
+    face += ' (' + (s.router.connected ? 'live' : s.router.snapshot ? 'offline' : s.router.error || 'waiting') + ')';
+  }
+  $('face').textContent = face;
+}
+async function updateSnapshot(){
+  const r = await fetch('/snapshot.bmp', {cache:'no-store'});
+  if(!r.ok) throw new Error('snapshot');
+  const url = URL.createObjectURL(await r.blob());
+  const previous = snapshotUrl;
+  await new Promise((resolve, reject) => {
+    panel.onload = () => resolve();
+    panel.onerror = () => { URL.revokeObjectURL(url); reject(new Error('snapshot')); };
+    panel.src = url;
+  });
+  snapshotUrl = url;
+  if(previous) URL.revokeObjectURL(previous);
+}
+async function refresh(){
+  if(busy) return;
+  busy = true;
+  try{
+    const r = await fetch('/status', {cache:'no-store'});
+    if(!r.ok) throw new Error('status');
+    const s = await r.json();
+    renderReadout(s);
+    if(lastFrame === null) lastFrame = s.display_frames;
+    else if(s.display_frames !== lastFrame){
+      lastFrame = s.display_frames;
+      try{await updateSnapshot()}catch{}
+    }
+  }catch{
+    for(const id of ['wifi','face','source','trust'])$(id).textContent = 'unavailable';
+  }finally{
+    busy = false;
+  }
+}
+refresh();
+setInterval(refresh, REFRESH_MS);
+</script></body></html>

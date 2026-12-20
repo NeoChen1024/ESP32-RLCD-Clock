@@ -427,9 +427,9 @@ static esp_err_t cleanup(httpd_req_t *req, const char *volume)
     cJSON_AddItemToObject(j, apply ? "removed" : "remove", list);
     cJSON_AddBoolToObject(j, "applied", apply);
     if (result == CONFIG_CLEANUP_NO_VALID)
-        cJSON_AddStringToObject(j, "note", "no valid config version on this volume; nothing is removed");
+        cJSON_AddStringToObject(j, "note", "No valid config version on this volume; nothing to remove.");
     if (result == -1) {
-        cJSON_AddStringToObject(j, "error", "removal stopped by a filesystem error; remaining older versions were kept");
+        cJSON_AddStringToObject(j, "error", "Delete stopped by a filesystem error; remaining older versions were kept.");
         return http_files_json(req, j, "500 Internal Server Error");
     }
     return http_files_json(req, j, "200 OK");

@@ -1,17 +1,17 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>RLCD Events</title><link rel="stylesheet" href="/web_style.css"></head><body><main>
-<header><div><div class="brand">RLCD TIME SCALE MONITOR</div><h1>Events &amp; alarms</h1></div><nav aria-label="Main navigation"><a href="/">Display</a><a href="/files">Files</a><a href="/events" aria-current="page">Events</a><a href="/config">Settings</a></nav></header>
-<p class="muted">Each event is one file in <code>events/</code> on the volume in use. Events can ring a sound, appear in the upcoming list on the face, or both. Times are the device's local time.</p>
+<title>Events · RLCD Time Scale Monitor</title><link rel="stylesheet" href="/web_style.css"></head><body><main>
+<header><div><div class="brand">RLCD TIME SCALE MONITOR</div><h1>Events</h1></div><nav aria-label="Main navigation"><a href="/">Display</a><a href="/files">Files</a><a href="/events" aria-current="page">Events</a><a href="/config">Settings</a></nav></header>
+<p class="muted">Events are JSON files in <code>events/</code> on the active volume. An event can play a sound, appear in the face's upcoming list, or both. Times use the device's local time.</p>
 <section>
-  <div class="toolbar"><button class="primary" id="new">New event</button><button id="refresh">Refresh</button><button id="reload">Reread files</button><button id="stopaudio">Stop audio</button></div>
+  <div class="toolbar"><button class="primary" id="new">New event</button><button id="refresh">Refresh</button><button id="reload" title="Make the device re-read events/ from storage">Rescan</button><button id="stopaudio">Stop audio</button></div>
   <p id="state" class="muted">Loading…</p><p id="message" role="status" aria-live="polite"></p>
 </section>
 <section>
   <h2>Events</h2>
-  <div class="tablewrap"><table><thead><tr><th>Event</th><th>Next</th><th>Armed</th><th>Listed</th><th>Actions</th></tr></thead><tbody id="rows"></tbody></table></div>
+  <div class="tablewrap"><table><thead><tr><th>Event</th><th>Next</th><th>Armed</th><th>On face</th><th>Actions</th></tr></thead><tbody id="rows"></tbody></table></div>
 </section>
-<footer>Saving replaces <code>events/&lt;name&gt;.json</code> through the file API; the device validates it with the same code it schedules with. When events fire together, once events win, then the rarest pattern. A board button, Stop audio or <code>POST /audio/stop</code> ends ringing.<br>API: <code>GET /events/list</code>, <code>POST /events/preview</code> with an event file body, <code>POST /events/reload</code>.</footer>
+<footer>Saving replaces <code>events/&lt;name&gt;.json</code> through the file API. The device validates event files with the same parser it schedules with. When events fire together, one-shot events win, then the rarest schedule. A board button, Stop audio or <code>POST /audio/stop</code> stops playback.<br>API: <code>GET /events/list</code>; <code>POST /events/preview</code> with one event file; <code>POST /events/reload</code>.</footer>
 <dialog id="editor" class="wide">
   <h2 id="edittitle"></h2>
   <div class="tabs" role="tablist"><button role="tab" id="tabform" aria-selected="true">Form</button><button role="tab" id="tabjson" aria-selected="false">JSON</button></div>
@@ -20,7 +20,7 @@
     <label>Title<input id="ftitle" maxlength="40" placeholder="Morning alarm"></label>
     <div class="checks"><label><input type="checkbox" id="farmed"> Armed</label><label><input type="checkbox" id="fonce"> Once, then disarm</label><label><input type="checkbox" id="flist"> Show in upcoming list</label></div>
     <fieldset><legend>Date rule</legend>
-      <p class="muted hint">Every field must match; empty matches all. Syntax: lists <code>1,15</code>, ranges <code>3-5</code>, steps <code>*/3</code>.</p>
+      <p class="muted hint">All non-empty fields must match. Lists <code>1,15</code>; ranges <code>3-5</code>; steps <code>*/3</code>.</p>
       <div class="grid">
         <label>Years<input id="ryears" placeholder="2027" spellcheck="false"></label>
         <label>Months<input id="rmonths" placeholder="1-12, */3" spellcheck="false"></label>
@@ -31,14 +31,14 @@
       <div class="checks" id="wdays"></div>
     </fieldset>
     <fieldset><legend>Times of day</legend>
-      <div class="checks"><label><input type="radio" name="tmode" value="allday"> All day (shown, never rings)</label><label><input type="radio" name="tmode" value="list"> At listed times</label><label><input type="radio" name="tmode" value="pattern"> Pattern</label></div>
+      <div class="checks"><label><input type="radio" name="tmode" value="allday"> All day (listed, never rings)</label><label><input type="radio" name="tmode" value="list"> At listed times</label><label><input type="radio" name="tmode" value="pattern"> Pattern</label></div>
       <label id="tlistbox">Times<input id="tlist" placeholder="07:30, 18:00:30" spellcheck="false"></label>
       <div id="tpatternbox" class="grid">
         <label>Hours<input id="thours" placeholder="every hour" spellcheck="false"></label>
         <label>Minutes<input id="tminutes" placeholder="0" spellcheck="false"></label>
         <label>Seconds<input id="tseconds" placeholder="0" spellcheck="false"></label>
       </div>
-      <label id="durationbox">Duration (shows NOW)<input id="fduration" placeholder="HH:MM" spellcheck="false"></label>
+      <label id="durationbox">Shows NOW for<input id="fduration" placeholder="HH:MM" spellcheck="false"></label>
     </fieldset>
     <fieldset><legend>Sound</legend>
       <div class="grid">
@@ -77,13 +77,13 @@ function when(e){
 }
 function render(){
   const s=state, parts=[];
-  parts.push(s.volume?'Volume '+(s.volume==='sd'?'SD card':'internal flash'):'No mounted storage');
-  parts.push(s.time_valid?'Local time '+s.now_local+' ('+s.tz+')':'Time not valid: events are paused');
+  parts.push(s.volume?'Storage: '+(s.volume==='sd'?'SD card':'internal flash'):'No mounted storage');
+  parts.push(s.time_valid?'Local time: '+s.now_local+' ('+s.tz+')':'Time invalid; events paused');
   if(s.ringing)parts.push('Ringing: '+s.ringing);
   if(s.last_fired)parts.push('Last fired: '+s.last_fired.title);
   if(s.last_suppressed)parts.push('Last suppressed: '+s.last_suppressed.title);
-  if(s.write_failures)parts.push('Write failures: '+s.write_failures+' ('+s.last_write_error+')');
-  if(s.ignored)parts.push(s.ignored+' file(s) ignored');
+  if(s.write_failures)parts.push('Write failures: '+s.write_failures+(s.last_write_error?' ('+s.last_write_error+')':''));
+  if(s.ignored)parts.push(s.ignored+' ignored '+(s.ignored===1?'file':'files'));
   $('state').textContent=parts.join(' · ');
   $('new').disabled=!s.volume;
   $('rows').replaceChildren();
@@ -98,18 +98,18 @@ function render(){
     buttons.append(button('Edit',()=>edit(e.name)));
     buttons.append(button('Delete',async()=>{
       if(!confirm('Delete events/'+e.name+'?'))return;
-      await api(fileUrl(e.name),{method:'DELETE'});message('Deleted '+e.name);await refresh();
+      await api(fileUrl(e.name),{method:'DELETE'});message('Deleted events/'+e.name+'.');await refresh();
     },'danger'));
     tr.append(name,cell(e.valid?when(e):'—'),toggle(e,'armed'),toggle(e,'list'),actions);
     $('rows').append(tr);
   }
-  if(!s.events.length){const tr=document.createElement('tr'),td=cell(s.volume?'No events yet. Use New event to add one.':'Mount SD or initialize internal flash first.','empty');td.colSpan=5;tr.append(td);$('rows').append(tr)}
+  if(!s.events.length){const tr=document.createElement('tr'),td=cell(s.volume?'No events. Use New event to add one.':'No mounted storage. Mount the SD card or initialize internal flash first.','empty');td.colSpan=5;tr.append(td);$('rows').append(tr)}
 }
 function toggle(e,key){
   const td=document.createElement('td');
   if(!e.valid){td.textContent='—';return td}
   const box=document.createElement('input');box.type='checkbox';box.checked=e[key];
-  box.setAttribute('aria-label',(key==='armed'?'Armed: ':'Listed: ')+e.title);
+  box.setAttribute('aria-label',(key==='armed'?'Armed: ':'On face: ')+e.title);
   box.onchange=()=>quickSet(e.name,key,box.checked).catch(err=>{box.checked=!box.checked;message(err.message,true)});
   td.append(box);return td;
 }
@@ -118,7 +118,7 @@ async function quickSet(name,key,value){
   doc[key]=value;
   if(key==='armed'&&value)delete doc.due;   /* re-arming recomputes the due time */
   await put(name,doc);
-  message((key==='armed'?(value?'Armed ':'Disarmed '):(value?'Listed ':'Unlisted '))+name);await refresh();
+  message((key==='armed'?(value?'Armed ':'Disarmed '):(value?'Shown on face: ':'Hidden from face: '))+'events/'+name+'.');await refresh();
 }
 function put(name,doc){
   return api(fileUrl(name),{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(doc,null,2)+'\n'});
@@ -144,7 +144,7 @@ function ordered(doc){
 function setSoundOptions(current){
   const names=[...sounds];
   if(current&&!names.includes(current))names.unshift(current);
-  $('ssound').replaceChildren(new Option('No sound (display only)',''),...names.map(n=>new Option(n+(sounds.includes(n)?'':' (missing)'),n)));
+  $('ssound').replaceChildren(new Option('No sound',''),...names.map(n=>new Option(n+(sounds.includes(n)?'':' (missing)'),n)));
   $('ssound').value=current||'';
 }
 function syncWeekdays(){
@@ -218,7 +218,7 @@ function setTab(next){
   try{
     if(next==='json'){$('text').value=JSON.stringify(fromForm(),null,2)}
     else{const doc=JSON.parse($('text').value);if(!doc||Array.isArray(doc)||typeof doc!=='object')throw Error('JSON root must be an object.');base=doc;toForm(doc)}
-  }catch(e){$('editerror').textContent='Cannot switch: '+e.message;return}
+  }catch(e){$('editerror').textContent='Cannot switch tabs: '+e.message;return}
   showTab(next);
 }
 function showTab(next){
@@ -234,20 +234,21 @@ async function preview(){
   const r=await fetch('/events/preview',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(doc)});
   let data;try{data=await r.json()}catch{data={error:r.status+' '+r.statusText}}
   if(id!==sequence)return;
-  if(!r.ok){box.className='preview-box bad';box.textContent='Invalid: '+data.error;return}
+  if(!r.ok){box.className='preview-box bad';box.textContent='Invalid event: '+data.error;return}
   box.className='preview-box';
   const lines=[];
-  const kind=data.all_day?'All-day event, never rings':data.per_day+' firing'+(data.per_day===1?'':'s')+' per matching day';
-  lines.push(kind+' · '+data.period+' occurrence'+(data.period===1?'':'s')+' in the 4-year priority window'+(data.once?' · once (ranks first)':''));
-  if(!data.time_valid)lines.push('Device time is not valid, so next occurrences are unknown.');
-  else if(data.expired)lines.push('Expired: due '+data.due+' has passed; the device will disarm it.');
-  else if(!data.next.length)lines.push(data.once?'No future occurrence: the device will disarm it.':'No occurrence in the next eight years.');
+  const kind=data.all_day?'All-day event (never rings)':data.per_day+' firing'+(data.per_day===1?'':'s')+' per matching day';
+  lines.push(kind);
+  if(!data.all_day)lines.push('Priority: '+data.period+' occurrence'+(data.period===1?'':'s')+' in 4 years'+(data.once?' · one-shot ranks first':''));
+  if(!data.time_valid)lines.push('Time invalid; next occurrences unavailable.');
+  else if(data.expired)lines.push('Expired: due '+data.due+' has passed. The device will disarm it.');
+  else if(!data.next.length)lines.push(data.once?'No future occurrence. The device will disarm it.':'No occurrence in the next 8 years.');
   else{
     lines.push('Next ('+data.tz+'):');
-    for(const n of data.next)lines.push('  '+n.local+(n.repeated?'  (repeated hour: first pass)':''));
+    for(const n of data.next)lines.push('  '+n.local+(n.repeated?'  (repeated hour, first pass)':''));
   }
-  if(!data.armed)lines.push('Disarmed: it will not ring or show.');
-  else if(!data.list)lines.push('Not shown in the upcoming list.');
+  if(!data.armed)lines.push('Disarmed: will not ring or appear on the face.');
+  else if(!data.list)lines.push('Not shown in the face upcoming list.');
   box.textContent=lines.join('\n');
 }
 function slug(title){
@@ -261,7 +262,7 @@ async function edit(name){
   $('fname').disabled=!isNew;
   if(isNew){
     base={title:'',armed:true,rule:{},times:['08:00']};
-    $('fname').value='';$('edittitle').textContent='New event on '+(state.volume==='sd'?'SD card':'internal flash');
+    $('fname').value='';$('edittitle').textContent='New event · '+(state.volume==='sd'?'SD card':'internal flash');
   } else {
     const text=await(await api(fileUrl(name))).text();
     $('fname').value=name;$('edittitle').textContent='Edit events/'+name;
@@ -285,12 +286,12 @@ $('save').onclick=async()=>{
     if(isNew){
       if(!name)name=slug(String(doc.title||''));
       if(!name.endsWith('.json'))name+='.json';
-      if(!/^[A-Za-z0-9_\-. ]+\.json$/.test(name)||name[0]==='.'||name[0]===' ')throw Error('File name: ASCII letters, digits, space, _ - . ending in .json');
-      if(state.events.some(e=>e.name===name))throw Error('events/'+name+' already exists; choose another file name.');
+      if(!/^[A-Za-z0-9_\-.]+\.json$/.test(name)||name[0]==='.'||name[0]===' ')throw Error('Use ASCII letters, digits, spaces, _ - . (no leading space or dot); name must end in .json.');
+      if(state.events.some(e=>e.name===name))throw Error('events/'+name+' already exists; choose another name.');
     }
     $('save').disabled=true;
     await put(name,doc);
-    $('editor').close();message('Saved events/'+name);await refresh();
+    $('editor').close();message('Saved events/'+name+'.');await refresh();
   }catch(e){$('editerror').textContent=e.message}finally{$('save').disabled=false}
 };
 $('cancel').onclick=()=>$('editor').close();
@@ -310,8 +311,8 @@ $('text').addEventListener('input',schedulePreview);
 $('ftitle').addEventListener('input',()=>{if(isNew)$('fname').placeholder=slug($('ftitle').value)});
 $('new').onclick=()=>edit().catch(e=>message(e.message,true));
 $('refresh').onclick=()=>refresh().then(()=>message('')).catch(e=>message(e.message,true));
-$('reload').onclick=()=>api('/events/reload',{method:'POST'}).then(r=>r.json()).then(s=>{state=s;render();message('Reread events/.')}).catch(e=>message(e.message,true));
-$('stopaudio').onclick=()=>api('/audio/stop',{method:'POST'}).then(()=>{message('Audio stopped.');return refresh()}).catch(e=>message(e.message,true));
+$('reload').onclick=()=>api('/events/reload',{method:'POST'}).then(r=>r.json()).then(s=>{state=s;render();message('Rescanned events/.')}).catch(e=>message(e.message,true));
+$('stopaudio').onclick=()=>api('/audio/stop',{method:'POST'}).then(()=>{message('Playback stopped.');return refresh()}).catch(e=>message(e.message,true));
 refresh().catch(e=>message(e.message,true));
 setInterval(()=>{if(!$('editor').open)refresh().catch(()=>{})},15000);
 </script></body></html>

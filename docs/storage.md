@@ -101,7 +101,7 @@ they are reset. `config.json.example` is a valid starting point.
 
 `/config` edits a config version as a form, with a JSON tab for raw edits.
 It starts from the active volume's selected version, or from the version
-that the file manager's "Edit as new version" opened. Saving PUTs a new
+that the file manager's "Edit copy" opened. Saving PUTs a new
 version through the [file API](#http-file-api) on that same volume.
 
 - The time zone is a region preset or a custom POSIX rule. A legacy
@@ -114,7 +114,7 @@ version through the [file API](#http-file-api) on that same volume.
 - `POST /config/battery` with `{"volts": n}` returns the divider that
   matches a meter reading ([power](power.md#calibration)). Nothing is
   applied until a version containing it is saved.
-- The Display group edits the watch face and dashboard URL
+- The Display group edits the face and dashboard URL
   ([router face](router_face.md)).
 - The page warns while a serial-console override for the time zone, NTP
   server, volume or face is in effect.
