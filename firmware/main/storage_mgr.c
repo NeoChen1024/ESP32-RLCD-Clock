@@ -80,12 +80,21 @@ bool storage_mgr_shutdown(unsigned timeout_ms)
     if (!storage_lock(timeout_ms)) return false;
     audio_mgr_release_locked("sd", NULL);
     audio_mgr_release_locked("flash", NULL);
-    if (s_card && esp_vfs_fat_sdcard_unmount(SDCARD_MOUNT_POINT, s_card) == ESP_OK) s_card = NULL;
-    if (s_flash != WL_INVALID_HANDLE && esp_vfs_fat_spiflash_unmount_rw_wl("/flash", s_flash) == ESP_OK)
-        s_flash = WL_INVALID_HANDLE;
+    bool ok = true;
+    if (s_card) {
+        esp_err_t err = esp_vfs_fat_sdcard_unmount(SDCARD_MOUNT_POINT, s_card);
+        if (err == ESP_OK) s_card = NULL;
+        else { ok = false; ESP_LOGW(TAG, "SD unmount failed: %s", esp_err_to_name(err)); }
+    }
+    if (s_flash != WL_INVALID_HANDLE) {
+        esp_err_t err = esp_vfs_fat_spiflash_unmount_rw_wl("/flash", s_flash);
+        if (err == ESP_OK) s_flash = WL_INVALID_HANDLE;
+        else { ok = false; ESP_LOGW(TAG, "flash unmount failed: %s", esp_err_to_name(err)); }
+    }
     s_generation++;
-    ESP_LOGI(TAG, "volumes unmounted for sleep");
-    return true;   /* the mutex stays held */
+    if (ok) ESP_LOGI(TAG, "volumes unmounted for sleep");
+    else ESP_LOGW(TAG, "volume unmount incomplete for sleep");
+    return ok;   /* the mutex stays held */
 }
 
 static bool mount_card(bool allow_format)
@@ -274,7 +283,7 @@ int storage_mgr_command(int argc, char **argv, FILE *out)
             s_generation++;
             fprintf(out, "SD format: %s\n", esp_err_to_name(err));
             if (err == ESP_OK) {
-                if (config_mgr_started()) config_mgr_reload_locked();
+                config_mgr_reload_locked();
                 result = status(out);
             }
         }
@@ -283,7 +292,7 @@ int storage_mgr_command(int argc, char **argv, FILE *out)
         if (mount_card(false)) {
             /* SD becomes the active volume: stop using flash files. */
             audio_mgr_release_locked("flash", NULL);
-            if (config_mgr_started()) config_mgr_reload_locked();
+            config_mgr_reload_locked();
             result = status(out);
         }
         else fprintf(out, "mount failed: %s (no formatting)\n", esp_err_to_name(s_mount_error));
@@ -292,7 +301,7 @@ int storage_mgr_command(int argc, char **argv, FILE *out)
         if (err == ESP_OK) {
             s_card = NULL; result = 0;
             s_generation++;
-            if (config_mgr_started()) config_mgr_reload_locked();
+            config_mgr_reload_locked();
         }
         fprintf(out, "unmount: %s\n", esp_err_to_name(err));
     } else if ((!strcmp(op, "ls") && argc <= 3) || (!strcmp(op, "cat") && argc == 3)) {
@@ -319,7 +328,7 @@ int storage_flash_command(int argc, char **argv, FILE *out)
         else if (!strcmp(op, "mount")) mount_flash(false);
         if (s_flash != WL_INVALID_HANDLE) {
             if (storage_txn_recover("/flash")) fprintf(out, "transaction recovery failed\n");
-            if (config_mgr_started() && strcmp(op, "status")) config_mgr_reload_locked();
+            if (strcmp(op, "status")) config_mgr_reload_locked();
             uint64_t total, free_bytes;
             if (storage_space_locked("flash", &total, &free_bytes)) {
                 fprintf(out, "mounted: yes\npath: /flash\nwear levelling: enabled, sector 4096 bytes\nvolume: %llu bytes\nfree: %llu bytes\n",

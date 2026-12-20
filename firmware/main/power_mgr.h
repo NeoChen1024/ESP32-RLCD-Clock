@@ -14,6 +14,9 @@
 #define POWER_LOW_ENTER_V   3.10f
 #define POWER_LOW_RESUME_V  3.40f
 #define POWER_PLAUSIBLE_V   2.50f   /* lower readings are not a battery */
+/* Meter readings accepted by calibration (CLI and /config/battery). */
+#define POWER_MEASURE_MIN   2.50f
+#define POWER_MEASURE_MAX   4.50f
 #define POWER_LOW_SAMPLES   30
 #define POWER_CHECK_S       600
 

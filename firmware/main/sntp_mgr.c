@@ -167,7 +167,6 @@ void sntp_mgr_seed_rtc_hold(void) { run_core(seed_rtc_hold_core, NULL); }
 static void network_core(void *arg)
 {
     bool online = *(bool *)arg;
-    if (!s_started) return;
     if (!online) {
         s_online = false;
         sntp_stop();

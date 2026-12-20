@@ -35,16 +35,14 @@ static void remap_to_host_layout(u8g2_t *g, uint8_t *host_buf)
         for (int x = 0; x < DISP_W; x++) {
             int px = 299 - y;
             int py = x;
-            if (px < 0 || px >= 300 || py >= 400) continue;
             int bit = (phys[(py / 8) * pitch + px] >> (py & 7)) & 1;
             if (bit) host_buf[(y / 8) * DISP_W + x] |= (uint8_t)(1 << (y & 7));
         }
     }
 }
 
-static bool snapshot_write(FILE *out, bool bmp)
+bool snapshot_write(FILE *out, bool bmp)
 {
-    if (!out) return false;
     u8g2_t *g = display_lock();
     if (!g) return false;
 
@@ -59,6 +57,3 @@ static bool snapshot_write(FILE *out, bool bmp)
     display_unlock();
     return ok;
 }
-
-bool snapshot_write_pbm(FILE *out) { return snapshot_write(out, false); }
-bool snapshot_write_bmp(FILE *out) { return snapshot_write(out, true); }

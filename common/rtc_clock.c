@@ -1,4 +1,5 @@
 #include "rtc_clock.h"
+#include "civil_date.h"
 #include "clock_health.h"
 #include <stddef.h>
 
@@ -22,12 +23,6 @@ static const int64_t RTC_UNIX_2000_01_01_S = 946684800LL;
 /* Policy floor: reject a corrupted or uninitialized NVS checkpoint. */
 static const int64_t MIN_PLAUSIBLE_SYNC_UNIX_S = 1577836800LL; /* 2020-01-01 */
 
-static bool leap(int year) { return year % 4 == 0 && (year % 100 != 0 || year % 400 == 0); }
-static int month_days(int year, int month)
-{
-    static const uint8_t days[] = {31,28,31,30,31,30,31,31,30,31,30,31};
-    return days[month - 1] + (month == 2 && leap(year));
-}
 static bool bcd(uint8_t value, uint8_t allowed_bits, int limit, int *out)
 {
     if (value & ~allowed_bits) return false;
@@ -51,10 +46,10 @@ bool rtc_clock_decode(const uint8_t r[RTC_CLOCK_REGISTER_COUNT], int64_t *utc_se
         (r[RTC_CLOCK_WEEKDAY] & ~RTC_WEEKDAY_MASK) ||
         (weekday = r[RTC_CLOCK_WEEKDAY]) > 6 || month < 1) return false;
     int year = RTC_YEAR_BASE + yy;
-    if (day < 1 || day > month_days(year, month)) return false;
+    if (day < 1 || day > civil_month_length(year, month)) return false;
     int64_t days = 0;
-    for (int y = RTC_YEAR_BASE; y < year; ++y) days += 365 + leap(y);
-    for (int m = 1; m < month; ++m) days += month_days(year, m);
+    for (int y = RTC_YEAR_BASE; y < year; ++y) days += 365 + civil_is_leap_year(y);
+    for (int m = 1; m < month; ++m) days += civil_month_length(year, m);
     days += day - 1;
     if (weekday != (days + WEEKDAY_2000_01_01) % 7) return false;
     *utc_sec = RTC_UNIX_2000_01_01_S + days * SECONDS_PER_DAY +
@@ -65,16 +60,16 @@ bool rtc_clock_decode(const uint8_t r[RTC_CLOCK_REGISTER_COUNT], int64_t *utc_se
 bool rtc_clock_encode(int64_t utc_sec, uint8_t r[RTC_CLOCK_REGISTER_COUNT])
 {
     if (!r || utc_sec < RTC_UNIX_2000_01_01_S) return false;
-    int64_t days = (utc_sec - RTC_UNIX_2000_01_01_S) / SECONDS_PER_DAY;
+    int64_t day_index = (utc_sec - RTC_UNIX_2000_01_01_S) / SECONDS_PER_DAY;
+    int64_t days = day_index;
     int64_t seconds = (utc_sec - RTC_UNIX_2000_01_01_S) % SECONDS_PER_DAY;
     int year = RTC_YEAR_BASE;
-    while (year <= RTC_YEAR_LAST && days >= 365 + leap(year)) days -= 365 + leap(year++);
+    while (year <= RTC_YEAR_LAST && days >= 365 + civil_is_leap_year(year)) days -= 365 + civil_is_leap_year(year++);
     if (year > RTC_YEAR_LAST) return false;
     int month = 1;
-    while (month <= 12 && days >= month_days(year, month)) days -= month_days(year, month++);
+    while (month <= 12 && days >= civil_month_length(year, month)) days -= civil_month_length(year, month++);
     int day = (int)days + 1;
-    int weekday = (int)((utc_sec - RTC_UNIX_2000_01_01_S) / SECONDS_PER_DAY +
-                        WEEKDAY_2000_01_01) % 7;
+    int weekday = (int)((day_index + WEEKDAY_2000_01_01) % 7);
     r[RTC_CLOCK_SECONDS] = to_bcd((int)(seconds % SECONDS_PER_MINUTE));
     r[RTC_CLOCK_MINUTES] = to_bcd((int)(seconds / SECONDS_PER_MINUTE % MINUTES_PER_HOUR));
     r[RTC_CLOCK_HOURS] = to_bcd((int)(seconds / SECONDS_PER_HOUR));

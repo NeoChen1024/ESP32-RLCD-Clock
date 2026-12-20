@@ -78,11 +78,15 @@ void mjd_tai(const clock_model_t *m, int64_t *day, int64_t *frac_1e7);
 /* GPS week + time-of-week. */
 void gps_week_tow(const clock_model_t *m, int64_t *week, int64_t *tow);
 
+typedef struct {
+    int year, month, day;
+    int weekday;                   /* 0 = Monday .. 6 = Sunday */
+    int hour, minute, second;
+} civil_time_t;
+
 /* Civil fields. tz_offset_min is the local UTC offset in minutes (e.g. +480);
  * pass m->tz_offset_min for local time or 0 for UTC. */
-void civil_fields(const clock_model_t *m, int tz_offset_min,
-                  int *year, int *month, int *day, int *weekday,
-                  int *hour, int *minute, int *second);
+void civil_fields(const clock_model_t *m, int tz_offset_min, civil_time_t *out);
 
 /* ISO week date: year, week (1..53), weekday (1..7, Mon=1). */
 void iso_week_date(const clock_model_t *m, int *iso_year, int *iso_week, int *iso_weekday);

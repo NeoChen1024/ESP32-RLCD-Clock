@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 static const char *TAG = "wifi_secrets";
 static wifi_secrets_info_t s_current;
@@ -28,18 +29,23 @@ static bool password_valid(const char *p)
     return true;
 }
 
+/* Single boundary read: size, nesting, schema and password scrubbing. */
 static bool parse(const char *path, wifi_mgr_network_t *out, unsigned *count)
 {
-    if (!storage_validate_file(STORAGE_WIFI_SECRETS, path)) return false;
     FILE *f = fopen(path, "rb");
     if (!f) return false;
-    char *buf = malloc(STORAGE_JSON_MAX + 1);
-    size_t n = buf ? fread(buf, 1, STORAGE_JSON_MAX, f) : 0;
-    bool ok = buf && !ferror(f);
+    struct stat st;
+    bool ok = !fstat(fileno(f), &st) && st.st_size > 0 &&
+              (uint64_t)st.st_size <= STORAGE_JSON_MAX;
+    size_t n = ok ? (size_t)st.st_size : 0;
+    char *buf = ok ? malloc(n + 1) : NULL;
+    if (ok && !buf) ok = false;
+    if (ok && (fread(buf, 1, n, f) != n || ferror(f))) ok = false;
     if (fclose(f)) ok = false;
+    if (ok) { buf[n] = 0; ok = !memchr(buf, 0, n) && storage_json_bounded(buf, n); }
     cJSON *json = ok ? cJSON_ParseWithLength(buf, n) : NULL;
     if (buf) { memset(buf, 0, n); free(buf); }
-    cJSON *networks = cJSON_GetObjectItemCaseSensitive(json, "networks");
+    cJSON *networks = ok ? cJSON_GetObjectItemCaseSensitive(json, "networks") : NULL;
     ok = cJSON_IsObject(json) && cJSON_IsArray(networks) &&
          cJSON_GetArraySize(networks) <= WIFI_MGR_KNOWN_MAX;
     *count = 0;

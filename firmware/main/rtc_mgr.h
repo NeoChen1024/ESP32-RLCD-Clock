@@ -22,7 +22,7 @@ typedef struct {
 /* Start after sensors_start() provides the shared I2C bus and after
  * sntp_mgr_start(), but before display rendering begins. */
 bool rtc_mgr_start(void);
-/* Nonblocking notification from the lwIP SNTP callback. */
+/* Nonblocking notification from the lwIP SNTP callback with the synced time. */
 void rtc_mgr_on_sync(int64_t utc_sec);
 rtc_mgr_status_t rtc_mgr_status(void);
 /* The RTC is running, valid, inside the build window and agrees with the

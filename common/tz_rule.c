@@ -1,4 +1,5 @@
 #include "tz_rule.h"
+#include "civil_date.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -116,38 +117,25 @@ bool tz_rule_fixed(int east_minutes, tz_rule_t *out)
     return tz_rule_parse(text, out);
 }
 
-/* Days since 1970-01-01 (Howard Hinnant's days_from_civil). */
-static int64_t days_from_civil(int64_t y, unsigned m, unsigned d)
-{
-    y -= m <= 2;
-    int64_t era = (y >= 0 ? y : y - 399) / 400;
-    unsigned yoe = (unsigned)(y - era * 400);
-    unsigned doy = (153 * (m > 2 ? m - 3 : m + 9) + 2) / 5 + d - 1;
-    unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    return era * 146097 + (int64_t)doe - 719468;
-}
-
-static bool leap_year(int64_t y) { return (y % 4 == 0 && y % 100 != 0) || y % 400 == 0; }
-
 static int64_t year_of(int64_t days)
 {
     int64_t y = 1970 + days / 366;
-    while (days_from_civil(y + 1, 1, 1) <= days) ++y;
-    while (days_from_civil(y, 1, 1) > days) --y;
+    while (civil_days_from_civil(y + 1, 1, 1) <= days) ++y;
+    while (civil_days_from_civil(y, 1, 1) > days) --y;
     return y;
 }
 
 /* Local midnight of the rule date, in days since the epoch. */
 static int64_t rule_day(const tz_rule_date_t *d, int64_t y)
 {
-    int64_t jan1 = days_from_civil(y, 1, 1);
-    if (d->kind == 'J') return jan1 + d->day - 1 + (leap_year(y) && d->day >= 60);
-    if (d->kind == 'N') return jan1 + (d->day == 365 && !leap_year(y) ? 364 : d->day);
-    static const uint8_t month_days[] = {31,28,31,30,31,30,31,31,30,31,30,31};
-    int64_t first = days_from_civil(y, d->month, 1);
+    int64_t jan1 = civil_days_from_civil(y, 1, 1);
+    bool leap = civil_is_leap_year((int)y);
+    if (d->kind == 'J') return jan1 + d->day - 1 + (leap && d->day >= 60);
+    if (d->kind == 'N') return jan1 + (d->day == 365 && !leap ? 364 : d->day);
+    int64_t first = civil_days_from_civil(y, d->month, 1);
     int first_wd = (int)(((first + 4) % 7 + 7) % 7);           /* 0 = Sunday */
     int64_t day = first + (d->day - first_wd + 7) % 7 + (int64_t)(d->week - 1) * 7;
-    int length = month_days[d->month - 1] + (d->month == 2 && leap_year(y));
+    int length = civil_month_length((int)y, d->month);
     while (day >= first + length) day -= 7;
     return day;
 }

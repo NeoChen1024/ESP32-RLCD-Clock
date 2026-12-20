@@ -2,6 +2,6 @@
  * including translation unit to provide uint8_t and U8G2_FONT_SECTION. */
 #include "u8g2.h"
 
-#include "../../u8g2/tools/font/build/single_font_files/u8g2_font_7x13_tr.c"
-#include "../../u8g2/tools/font/build/single_font_files/u8g2_font_VCR_OSD_mf.c"
-#include "../../u8g2/tools/font/build/single_font_files/u8g2_font_inr42_mr.c"
+#include "../../common/fonts/u8g2_font_terminus12_tr.c"
+#include "../../common/fonts/u8g2_font_terminus18_tr.c"
+#include "../../common/fonts/u8g2_font_terminus64b_tr.c"

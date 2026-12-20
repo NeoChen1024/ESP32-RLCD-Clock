@@ -8,14 +8,9 @@
 #define DR_FLAC_NO_WCHAR
 #include "dr_flac.h"
 
-static bool playable(uint32_t rate, uint16_t channels)
-{
-    return rate >= 8000 && rate <= 48000 && (channels == 1 || channels == 2);
-}
-
 audio_format_t audio_format_from_name(const char *name)
 {
-    size_t n = name ? strlen(name) : 0;
+    size_t n = strlen(name);
     if (n > 4 && !strcmp(name + n - 4, ".wav")) return AUDIO_FORMAT_WAV;
     if (n > 5 && !strcmp(name + n - 5, ".flac")) return AUDIO_FORMAT_FLAC;
     return AUDIO_FORMAT_UNKNOWN;
@@ -84,7 +79,7 @@ audio_src_result_t audio_source_open(audio_source_t *s, audio_format_t format, c
     s->channels = f->decoder->channels;
     s->source_bits = f->decoder->bitsPerSample;
     s->total_frames = f->decoder->totalPCMFrameCount;
-    if (!playable(s->sample_rate, s->channels)) { audio_source_close(s); return AUDIO_SRC_UNSUPPORTED; }
+    if (!audio_format_playable(s->sample_rate, s->channels)) { audio_source_close(s); return AUDIO_SRC_UNSUPPORTED; }
     return AUDIO_SRC_OK;
 }
 
@@ -129,13 +124,14 @@ void audio_source_close(audio_source_t *s)
 
 const char *audio_src_text(audio_src_result_t r)
 {
-    switch (r) {
-    case AUDIO_SRC_OK:          return "ok";
-    case AUDIO_SRC_INVALID:     return "not a readable WAV/FLAC stream";
-    case AUDIO_SRC_UNSUPPORTED: return "unsupported format (WAV: 16-bit PCM; both: mono/stereo, 8-48 kHz)";
-    case AUDIO_SRC_NO_MEMORY:   return "out of memory";
-    }
-    return "unknown";
+    static const char *const names[] = {
+        "ok",
+        "not a readable WAV/FLAC stream",
+        "unsupported format (WAV: 16-bit PCM; both: mono/stereo, 8-48 kHz)",
+        "out of memory",
+    };
+    _Static_assert(sizeof names / sizeof names[0] == AUDIO_SRC_NO_MEMORY + 1, "update audio_src_text");
+    return names[r];
 }
 
 audio_src_result_t audio_probe(const char *name, FILE *f, uint64_t size)
@@ -149,9 +145,11 @@ audio_src_result_t audio_probe(const char *name, FILE *f, uint64_t size)
     size_t want = 4608;
     if (s.total_frames && s.total_frames < want) want = (size_t)s.total_frames;
     int16_t *probe = malloc(want * s.channels * sizeof *probe);
-    bool ok = probe && audio_source_read(&s, probe, want) == want && !s.error;
+    if (!probe) { audio_source_close(&s); return AUDIO_SRC_NO_MEMORY; }
+    size_t got = audio_source_read(&s, probe, want);
+    /* Without a recorded frame count, a short file ends cleanly at EOF. */
+    bool ok = (s.total_frames ? got == want : got > 0) && !s.error;
     free(probe);
     audio_source_close(&s);
-    if (!probe) return AUDIO_SRC_NO_MEMORY;
     return ok ? AUDIO_SRC_OK : AUDIO_SRC_INVALID;
 }

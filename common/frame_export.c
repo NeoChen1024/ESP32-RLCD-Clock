@@ -1,19 +1,22 @@
 #include "frame_export.h"
 
 /* u8g2 vertical_top_lsb layout: byte at (y/8)*w + x, bit0 = top pixel. */
-static int fb_pixel(const uint8_t *fb, int w, int x, int y)
+int frame_export_pixel(const uint8_t *fb, int w, int x, int y)
 {
     return (fb[(y / 8) * w + x] >> (y & 7)) & 1;
 }
 
-/* Pack one output row (MSB-first) into `row`; returns bytes written. */
+#define EXPORT_ROW_MAX 512
+
+/* Pack one output row (MSB-first) into `row`; returns bytes written.
+ * Callers check that ceil(w/8) fits in `row` before the first row. */
 static int pack_row(const uint8_t *fb, int w, int y, uint8_t *row)
 {
     int n = 0;
     for (int x = 0; x < w; x += 8) {
         uint8_t b = 0;
         for (int i = 0; i < 8 && x + i < w; i++) {
-            if (fb_pixel(fb, w, x + i, y)) b |= (uint8_t)(1 << (7 - i));
+            if (frame_export_pixel(fb, w, x + i, y)) b |= (uint8_t)(1 << (7 - i));
         }
         row[n++] = b;
     }
@@ -22,12 +25,11 @@ static int pack_row(const uint8_t *fb, int w, int y, uint8_t *row)
 
 bool frame_export_pbm(FILE *out, const uint8_t *fb, int w, int h)
 {
-    if (!out || !fb || w <= 0 || h <= 0) return false;
+    if (!out || !fb || w <= 0 || h <= 0 || (w + 7) / 8 > EXPORT_ROW_MAX) return false;
     if (fprintf(out, "P4\n%d %d\n", w, h) < 0) return false;
-    uint8_t row[512];
+    uint8_t row[EXPORT_ROW_MAX];
     for (int y = 0; y < h; y++) {
         int n = pack_row(fb, w, y, row);
-        if (n > (int)sizeof row) return false;
         if (fwrite(row, 1, (size_t)n, out) != (size_t)n) return false;
     }
     return true;
@@ -53,6 +55,7 @@ bool frame_export_bmp(FILE *out, const uint8_t *fb, int w, int h)
     if (!out || !fb || w <= 0 || h <= 0) return false;
 
     int row_bytes = (w + 7) / 8;
+    if (row_bytes > EXPORT_ROW_MAX) return false;
     int row_stride = (row_bytes + 3) & ~3;      /* BMP rows pad to 4 bytes */
     uint32_t pixel_offset = 14 + 40 + 8;        /* file hdr + info hdr + palette */
     uint32_t pixel_size = (uint32_t)row_stride * (uint32_t)h;
@@ -81,10 +84,9 @@ bool frame_export_bmp(FILE *out, const uint8_t *fb, int w, int h)
     if (fwrite(palette, 1, sizeof palette, out) != sizeof palette) return false;
 
     /* ---- Pixel data: MSB-first rows, 4-byte padded ---- */
-    uint8_t row[512];
+    uint8_t row[EXPORT_ROW_MAX];
     for (int y = 0; y < h; y++) {
         int n = pack_row(fb, w, y, row);
-        if (n > (int)sizeof row) return false;
         if (fwrite(row, 1, (size_t)n, out) != (size_t)n) return false;
         if (row_stride > n) {
             static const uint8_t pad[4] = { 0, 0, 0, 0 };

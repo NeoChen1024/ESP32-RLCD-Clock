@@ -68,15 +68,6 @@ static esp_err_t st7305_write_cmd(u8g2_st7305_t *dev, uint8_t cmd)
     return ret;
 }
 
-static esp_err_t st7305_write_data(u8g2_st7305_t *dev, const uint8_t *data, size_t len)
-{
-    gpio_set_level(dev->dc_io, 1);
-    gpio_set_level(dev->cs_io, 0);
-    esp_err_t ret = st7305_spi_write(dev, data, len);
-    gpio_set_level(dev->cs_io, 1);
-    return ret;
-}
-
 static esp_err_t st7305_write_cmd_data(u8g2_st7305_t *dev, uint8_t cmd, const uint8_t *data, size_t len)
 {
     gpio_set_level(dev->dc_io, 0);

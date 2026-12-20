@@ -20,10 +20,9 @@ audio_io_t audio_io_file(FILE *f, uint64_t size)
     return (audio_io_t){ .read = file_read, .seek = file_seek, .ctx = f, .size = size };
 }
 
-wav_result_t wav_parse(FILE *f, uint64_t file_size, wav_info_t *out)
+bool audio_format_playable(uint32_t sample_rate, uint16_t channels)
 {
-    audio_io_t io = audio_io_file(f, file_size);
-    return wav_parse_io(&io, out);
+    return sample_rate >= 8000 && sample_rate <= 48000 && (channels == 1 || channels == 2);
 }
 
 wav_result_t wav_parse_io(const audio_io_t *io, wav_info_t *out)
@@ -58,9 +57,8 @@ wav_result_t wav_parse_io(const audio_io_t *io, wav_info_t *out)
         } else if (!memcmp(h, "data", 4)) {
             if (!have_fmt) return WAV_BAD_CHUNKS;
             if (format != WAVE_FORMAT_PCM || out->bits_per_sample != 16 ||
-                (out->channels != 1 && out->channels != 2) ||
-                block_align != out->channels * 2 ||
-                out->sample_rate < 8000 || out->sample_rate > 48000) return WAV_UNSUPPORTED;
+                !audio_format_playable(out->sample_rate, out->channels) ||
+                block_align != out->channels * 2) return WAV_UNSUPPORTED;
             uint64_t available = file_size - body;
             uint64_t bytes = size < available ? size : available;
             bytes -= bytes % block_align;
@@ -74,13 +72,3 @@ wav_result_t wav_parse_io(const audio_io_t *io, wav_info_t *out)
     return WAV_BAD_CHUNKS;
 }
 
-const char *wav_result_text(wav_result_t r)
-{
-    switch (r) {
-    case WAV_OK:          return "ok";
-    case WAV_NOT_RIFF:    return "not a RIFF/WAVE file";
-    case WAV_BAD_CHUNKS:  return "missing or truncated fmt/data chunk";
-    case WAV_UNSUPPORTED: return "unsupported format (need 16-bit PCM, mono/stereo, 8-48 kHz)";
-    }
-    return "unknown";
-}

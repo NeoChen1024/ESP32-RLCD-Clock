@@ -38,6 +38,11 @@ bool event_parse(const char *text, size_t length, event_t *out, char err[EVENT_E
 /* Read and parse one file of at most STORAGE_JSON_MAX bytes. */
 bool event_file_load(const char *path, event_t *out, char err[EVENT_ERROR_MAX]);
 
+/* Local wall time (seconds since 1970-01-01) of a unix instant. */
+int64_t event_local_unix(const tz_rule_t *tz, int64_t unix_s);
+/* A once event past its due time is disarmed by the scheduler. */
+bool event_once_expired(const event_t *e, int64_t local_now);
+
 /* Fill up to max upcoming-list entries for local days today .. today + 6,
  * in time order with all-day entries first on each day. Each armed event
  * with list enabled appears at most once: as NOW while within its duration,

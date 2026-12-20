@@ -72,3 +72,8 @@ LAN.
 | `GET /events`, `/events/...` | Event editor page and its list, preview and reload API ([events](events.md#web-editor)) |
 | `/fs/...` | File API ([storage](storage.md#http-file-api)) |
 | `/audio...` | Playback control ([audio](audio.md#control)) |
+
+The device also makes one outbound HTTP connection: the optional
+[RouterDebian dashboard face](router_face.md) reads `GET <dashboard_url>/events`
+as Server-Sent Events while Wi-Fi is connected. It never exposes that
+connection or dashboard data as a listening service.

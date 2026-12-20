@@ -56,8 +56,9 @@ static bool read_registers(uint8_t start, uint8_t *out, size_t count)
 }
 static bool write_registers(uint8_t start, const uint8_t *data, size_t count)
 {
+    /* Callers pass one byte or the calendar block. */
     uint8_t buffer[1 + RTC_CLOCK_REGISTER_COUNT];
-    if (!s_rtc || count > sizeof buffer - 1) return false;
+    if (!s_rtc) return false;
     buffer[0] = start;
     memcpy(buffer + 1, data, count);
     return i2c_master_transmit(s_rtc, buffer, count + 1, RTC_I2C_TIMEOUT_MS) == ESP_OK;
@@ -95,11 +96,10 @@ rtc_mgr_status_t rtc_mgr_status(void)
     return st;
 }
 
-static void write_synced_time(void)
+static void write_synced_time(int64_t epoch)
 {
-    struct timeval now;
     uint8_t encoded[RTC_CLOCK_REGISTER_COUNT], control;
-    if (gettimeofday(&now, NULL) || !rtc_clock_encode(now.tv_sec, encoded) ||
+    if (!rtc_clock_encode(epoch, encoded) ||
         !read_registers(RTC_REG_CONTROL_1, &control, 1)) return;
 
     /* Invalidate the boot marker before any partial update. Keep capacitor
@@ -113,16 +113,16 @@ static void write_synced_time(void)
     uint8_t readback[RTC_CLOCK_REGISTER_COUNT];
     int64_t verified;
     if (!read_registers(RTC_REG_SECONDS, readback, sizeof readback) ||
-        !rtc_clock_decode(readback, &verified) || verified < now.tv_sec ||
-        verified > now.tv_sec + RTC_READBACK_TOLERANCE_S ||
+        !rtc_clock_decode(readback, &verified) || verified < epoch ||
+        verified > epoch + RTC_READBACK_TOLERANCE_S ||
         !write_byte(RTC_REG_RAM_BYTE, RTC_RAM_VALID_MARKER)) {
         ESP_LOGW(TAG, "RTC readback failed");
         return;
     }
     int64_t anchor = 0;
-    if (s_nvs_open && (!last_anchor(&anchor) || now.tv_sec <= anchor ||
-                       now.tv_sec - anchor >= ANCHOR_MIN_INTERVAL_S)) {
-        esp_err_t err = nvs_set_u64(s_nvs, "last_sync", (uint64_t)now.tv_sec);
+    if (s_nvs_open && (!last_anchor(&anchor) || epoch <= anchor ||
+                       epoch - anchor >= ANCHOR_MIN_INTERVAL_S)) {
+        esp_err_t err = nvs_set_u64(s_nvs, "last_sync", (uint64_t)epoch);
         if (err == ESP_OK) err = nvs_commit(s_nvs);
         if (err != ESP_OK) ESP_LOGW(TAG, "RTC last-sync checkpoint: %s", esp_err_to_name(err));
     }
@@ -158,7 +158,7 @@ static void rtc_task(void *arg)
     int64_t synced_epoch;
     for (;;) {
         if (xQueueReceive(s_sync_queue, &synced_epoch, pdMS_TO_TICKS(HOLD_CHECK_INTERVAL_MS)) == pdTRUE)
-            write_synced_time();
+            write_synced_time(synced_epoch);
         check_hold();
     }
 }

@@ -2,6 +2,8 @@
 
 #include "model.h"
 #include "render_faces.h"
+#include "render_router.h"
+#include "router_mgr.h"
 #include "time_model.h"
 
 /*
@@ -14,5 +16,11 @@ void render_frame(u8g2_t *g)
 {
     clock_model_t m;
     time_model_now(&m);
+    if (model_face_get(NULL) == RLCD_FACE_ROUTER) {
+        static router_view_t view;
+        router_mgr_get_view(&view);
+        render_router_face(g, &view, &m);
+        return;
+    }
     render_face(g, &m);
 }

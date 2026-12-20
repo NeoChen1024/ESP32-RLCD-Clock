@@ -1,4 +1,5 @@
 #include "http_audio.h"
+#include "http_files.h"
 #include "audio_mgr.h"
 #include "cJSON.h"
 #include <stdio.h>
@@ -24,7 +25,8 @@ int http_audio_status_json(char *out, size_t size)
                     playing && a.loop ? "true" : "false", (unsigned long)a.loops,
                     (unsigned long)a.position_ms, (unsigned long)a.elapsed_ms,
                     (unsigned long)a.duration_ms, (unsigned long)AUDIO_LOOP_LIMIT_MS,
-                    a.volume, a.volume_override ? "cli" : "config",
+                    a.volume, a.volume_source == AUDIO_VOLUME_SOURCE_PLAYBACK ? "playback" :
+                    a.volume_source == AUDIO_VOLUME_SOURCE_CLI ? "cli" : "config",
                     (unsigned long)a.underruns, a.last_error);
 }
 
@@ -35,16 +37,13 @@ static esp_err_t send_status(httpd_req_t *req, const char *status)
     httpd_resp_set_status(req, status);
     httpd_resp_set_type(req, "application/json");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    httpd_resp_set_hdr(req, "X-Content-Type-Options", "nosniff");
     return httpd_resp_sendstr(req, body);
 }
 
 static esp_err_t fail(httpd_req_t *req, const char *status, const char *message)
 {
-    char body[160];
-    snprintf(body, sizeof body, "{\"error\":\"%s\"}", message);
-    httpd_resp_set_status(req, status);
-    httpd_resp_set_type(req, "application/json");
-    return httpd_resp_sendstr(req, body);
+    return http_files_error(req, status, message);
 }
 
 /* Small JSON request body; an empty body yields an empty object. */
@@ -77,10 +76,7 @@ static esp_err_t post_play(httpd_req_t *req)
         cJSON_Delete(json);
         return fail(req, "400 Bad Request", "need file (string) and optional loop (bool)");
     }
-    char relative[STORAGE_REL_MAX];
-    const char *name = file->valuestring;
-    snprintf(relative, sizeof relative, "%s%s", strncmp(name, "sounds/", 7) ? "sounds/" : "", name);
-    bool ok = audio_mgr_play(relative, cJSON_IsTrue(loop));
+    bool ok = audio_mgr_play(file->valuestring, cJSON_IsTrue(loop));
     cJSON_Delete(json);
     if (!ok) return fail(req, "400 Bad Request", "invalid sounds/ path or audio unavailable");
     /* Accepted: open/format errors appear in GET /audio once processed. */
@@ -101,8 +97,11 @@ static esp_err_t post_volume(httpd_req_t *req)
     cJSON *level = cJSON_GetObjectItemCaseSensitive(json, "level");
     cJSON *reset = cJSON_GetObjectItemCaseSensitive(json, "reset");
     bool ok = true;
-    if (cJSON_IsTrue(reset) && !level) audio_mgr_reset_volume();
-    else if (cJSON_IsNumber(level) && !reset && level->valuedouble >= 0 && level->valuedouble <= 100 &&
+    bool level_present = level && !cJSON_IsNull(level);
+    if ((level_present && !cJSON_IsNumber(level)) || (reset && !cJSON_IsBool(reset))) ok = false;
+    else if (cJSON_IsTrue(reset) && !level_present) audio_mgr_reset_volume();
+    else if (cJSON_IsNumber(level) && !cJSON_IsTrue(reset) &&
+             level->valuedouble >= 0 && level->valuedouble <= 100 &&
              level->valuedouble == (int)level->valuedouble) audio_mgr_set_volume((int)level->valuedouble);
     else ok = false;
     cJSON_Delete(json);

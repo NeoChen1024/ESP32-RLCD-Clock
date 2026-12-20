@@ -31,6 +31,13 @@ static TaskHandle_t s_worker;
 extern const unsigned char files_html_start[] asm("_binary_files_html_start");
 extern const unsigned char files_html_end[] asm("_binary_files_html_end");
 
+esp_err_t http_files_send_page(httpd_req_t *req, const unsigned char *start,
+                               const unsigned char *end, const char *content_type)
+{
+    httpd_resp_set_type(req, content_type);
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    return httpd_resp_send(req, (const char *)start, end - start - 1);
+}
 esp_err_t http_files_json(httpd_req_t *req, cJSON *json, const char *status)
 {
     char *text = cJSON_PrintUnformatted(json);
@@ -55,6 +62,7 @@ static esp_err_t success(httpd_req_t *req)
 {
     httpd_resp_set_type(req, "application/json");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    httpd_resp_set_hdr(req, "X-Content-Type-Options", "nosniff");
     return httpd_resp_sendstr(req, "{\"ok\":true}");
 }
 
@@ -62,12 +70,12 @@ static esp_err_t volumes(httpd_req_t *req)
 {
     cJSON *j = cJSON_CreateObject(), *array = cJSON_AddArrayToObject(j, "volumes");
     const char *names[] = {"flash", "sd"};
+    const char *active = storage_active_volume_locked();
     for (unsigned i = 0; i < 2; ++i) {
         cJSON *v = cJSON_CreateObject();
         cJSON_AddStringToObject(v, "name", names[i]);
         cJSON_AddStringToObject(v, "mount", storage_root(names[i]));
         cJSON_AddBoolToObject(v, "mounted", storage_mounted_locked(names[i]));
-        const char *active = storage_active_volume_locked();
         cJSON_AddBoolToObject(v, "active", active && !strcmp(active, names[i]));
         uint64_t total, available;
         if (storage_space_locked(names[i], &total, &available)) {
@@ -111,9 +119,10 @@ static esp_err_t active_config(httpd_req_t *req)
     }
     return http_files_json(req, j, "200 OK");
 }
+typedef struct { char *name; double size; } list_entry_t;
 static int name_compare(const void *a, const void *b)
 {
-    return strcmp(*(const char *const *)a, *(const char *const *)b);
+    return strcmp(((const list_entry_t *)a)->name, ((const list_entry_t *)b)->name);
 }
 static void add_entry(cJSON *entries, const char *name, bool dir, double size)
 {
@@ -144,8 +153,8 @@ static esp_err_t listing(httpd_req_t *req, const char *volume, const char *root,
             unsigned count = 0;
             bool truncated = false;
             bool oom = false;
-            char **names = calloc(256, sizeof *names);
-            if (!names) { closedir(dir); cJSON_Delete(j); return http_files_error(req, "500 Internal Server Error", "out of memory"); }
+            list_entry_t *items = calloc(256, sizeof *items);
+            if (!items) { closedir(dir); cJSON_Delete(j); return http_files_error(req, "500 Internal Server Error", "out of memory"); }
             while ((ent = readdir(dir))) {
                 char rel[STORAGE_REL_MAX];
                 int n = snprintf(rel, sizeof rel, "%s%s", relative, ent->d_name);
@@ -156,33 +165,31 @@ static esp_err_t listing(httpd_req_t *req, const char *volume, const char *root,
                 if (count < 256) {
                     char *copy = strdup(ent->d_name);
                     if (!copy) { oom = true; break; }
-                    names[count++] = copy;
-                }
-                else {
+                    items[count++] = (list_entry_t){ copy, (double)st.st_size };
+                } else {
                     truncated = true;
                     unsigned min = 0;
-                    for (unsigned i = 1; i < count; ++i) if (strcmp(names[i], names[min]) < 0) min = i;
-                    if (strcmp(ent->d_name, names[min]) > 0) {
+                    for (unsigned i = 1; i < count; ++i) if (strcmp(items[i].name, items[min].name) < 0) min = i;
+                    if (strcmp(ent->d_name, items[min].name) > 0) {
                         char *copy = strdup(ent->d_name);
                         if (!copy) { oom = true; break; }
-                        free(names[min]); names[min] = copy;
+                        free(items[min].name);
+                        items[min] = (list_entry_t){ copy, (double)st.st_size };
                     }
                 }
             }
             closedir(dir);
             if (oom) {
-                for (unsigned i = 0; i < count; ++i) free(names[i]);
-                free(names); cJSON_Delete(j);
+                for (unsigned i = 0; i < count; ++i) free(items[i].name);
+                free(items); cJSON_Delete(j);
                 return http_files_error(req, "500 Internal Server Error", "out of memory");
             }
-            qsort(names, count, sizeof *names, name_compare);
+            qsort(items, count, sizeof *items, name_compare);
             for (unsigned i = 0; i < count; ++i) {
-                snprintf(path, sizeof path, "%s/%s%s", root, relative, names[i]);
-                struct stat st;
-                if (!stat(path, &st) && S_ISREG(st.st_mode)) add_entry(entries, names[i], false, (double)st.st_size);
-                free(names[i]);
+                add_entry(entries, items[i].name, false, items[i].size);
+                free(items[i].name);
             }
-            free(names);
+            free(items);
             cJSON_AddBoolToObject(j, "truncated", truncated);
         }
     }
@@ -215,8 +222,10 @@ static esp_err_t download(httpd_req_t *req, const char *path, const char *relati
     httpd_resp_set_hdr(req, "Content-Disposition", disposition);
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
     httpd_resp_set_hdr(req, "X-Content-Type-Options", "nosniff");
-    httpd_resp_set_type(req, !strncmp(relative, "sounds/", 7) ? "audio/wav" :
-                        !strncmp(relative, "time/", 5) ? "text/plain; charset=us-ascii" : "application/json");
+    size_t rel_len = strlen(relative);
+    httpd_resp_set_type(req, !strncmp(relative, "sounds/", 7)
+                             ? (rel_len > 5 && !strcmp(relative + rel_len - 5, ".flac") ? "audio/flac" : "audio/wav")
+                         : !strncmp(relative, "time/", 5) ? "text/plain; charset=us-ascii" : "application/json");
     char buffer[4096];
     esp_err_t result = ESP_OK;
     size_t n;
@@ -229,6 +238,13 @@ static esp_err_t download(httpd_req_t *req, const char *path, const char *relati
     if (fclose(f)) result = ESP_FAIL;
     if (result == ESP_OK) result = httpd_resp_send_chunk(req, NULL, 0);
     return result;
+}
+static void reload_for_relative_locked(const char *relative)
+{
+    if (!strncmp(relative, "config/", 7)) config_mgr_reload_locked();
+    if (!strncmp(relative, "time/", 5)) leap_mgr_reload_locked();
+    if (!strncmp(relative, "secrets/", 8)) wifi_secrets_reload_locked();
+    if (!strncmp(relative, "events/", 7)) events_mgr_reload_locked();
 }
 /* Shared tail of upload and copy: the staged file is closed and fsynced
  * (ok) or failed with fail_status/fail_text. Validate, release a playing
@@ -280,10 +296,7 @@ static esp_err_t commit_staged(httpd_req_t *req, const char *volume, const char 
         if (storage_txn_recover(root)) fail_text = "transaction recovery required; data preserved for inspection";
         return http_files_error(req, fail_status, fail_text);
     }
-    if (!strncmp(relative, "config/", 7)) config_mgr_reload_locked();
-    if (!strncmp(relative, "time/", 5)) leap_mgr_reload_locked();
-    if (!strncmp(relative, "secrets/", 8)) wifi_secrets_reload_locked();
-    if (!strncmp(relative, "events/", 7)) events_mgr_reload_locked();
+    reload_for_relative_locked(relative);
     return success(req);
 }
 
@@ -349,8 +362,9 @@ static esp_err_t copy(httpd_req_t *req)
         got += (size_t)n;
     }
     cJSON *json = cJSON_ParseWithLength(body, got);
-    cJSON *from = cJSON_GetObjectItemCaseSensitive(json, "from"), *to = cJSON_GetObjectItemCaseSensitive(json, "to");
-    cJSON *path = cJSON_GetObjectItemCaseSensitive(json, "path");
+    cJSON *from = cJSON_IsObject(json) ? cJSON_GetObjectItemCaseSensitive(json, "from") : NULL;
+    cJSON *to = cJSON_IsObject(json) ? cJSON_GetObjectItemCaseSensitive(json, "to") : NULL;
+    cJSON *path = cJSON_IsObject(json) ? cJSON_GetObjectItemCaseSensitive(json, "path") : NULL;
     char src[8] = "", dst[8] = "", relative[STORAGE_REL_MAX] = "";
     if (cJSON_IsString(from) && cJSON_IsString(to) && cJSON_IsString(path) &&
         strlen(from->valuestring) < sizeof src && strlen(to->valuestring) < sizeof dst &&
@@ -455,10 +469,7 @@ static esp_err_t perform(httpd_req_t *req)
     if (req->method == HTTP_DELETE) {
         audio_mgr_release_locked(volume, relative);
         if (unlink(path)) return http_files_error(req, errno == ENOENT ? "404 Not Found" : "500 Internal Server Error", "delete failed");
-        if (!strncmp(relative, "config/", 7)) config_mgr_reload_locked();
-        if (!strncmp(relative, "time/", 5)) leap_mgr_reload_locked();
-        if (!strncmp(relative, "secrets/", 8)) wifi_secrets_reload_locked();
-        if (!strncmp(relative, "events/", 7)) events_mgr_reload_locked();
+        reload_for_relative_locked(relative);
         return success(req);
     }
     return http_files_error(req, "405 Method Not Allowed", "unsupported method");
@@ -468,7 +479,7 @@ static void file_worker(void *arg)
     (void)arg;
     httpd_req_t *req;
     for (;;) {
-        if (xQueueReceive(s_requests, &req, portMAX_DELAY) != pdTRUE) continue;
+        (void)xQueueReceive(s_requests, &req, portMAX_DELAY);
         esp_err_t result;
         if (!storage_lock(1000)) result = http_files_error(req, "503 Service Unavailable", "storage busy");
         else { result = perform(req); storage_unlock(); }
@@ -497,9 +508,7 @@ static esp_err_t enqueue(httpd_req_t *req)
 }
 static esp_err_t page(httpd_req_t *req)
 {
-    httpd_resp_set_type(req, "text/html; charset=utf-8");
-    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
-    return httpd_resp_send(req, (const char *)files_html_start, files_html_end - files_html_start - 1);
+    return http_files_send_page(req, files_html_start, files_html_end, "text/html; charset=utf-8");
 }
 bool http_files_register(httpd_handle_t server)
 {

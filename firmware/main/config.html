@@ -20,6 +20,14 @@
     <fieldset><legend>Audio</legend>
       <label>Volume <span id="volumeout"></span><input id="volume" type="range" min="0" max="100" step="1"></label>
     </fieldset>
+    <fieldset><legend>Display</legend>
+      <label>Watch face<select id="face">
+        <option value="clock">Clock (time scales)</option>
+        <option value="router">RouterDebian dashboard</option>
+      </select></label>
+      <label>RouterDebian dashboard URL<input id="dashboard" spellcheck="false" placeholder="http://192.0.2.1:8180"></label>
+      <p class="muted hint">The router face reads the dashboard's <code>/events</code> stream. Leave the URL empty to disable streaming.</p>
+    </fieldset>
     <fieldset><legend>Battery</legend>
       <label>Divider ratio<input id="divider" type="number" min="2.7" max="3.3" step="0.001" placeholder="3.000 (nominal)"></label>
       <div class="grid">
@@ -34,7 +42,7 @@
   <p id="editerror" role="alert"></p>
   <div class="toolbar"><button class="primary" id="save">Save new version</button><button id="revert">Revert</button></div>
 </section>
-<footer>Unknown keys in the file are kept. A legacy <code>tz_offset_minutes</code> is converted to a rule when the form saves. Serial-console overrides (<code>tz</code>, <code>ntp server</code>, <code>audio volume</code>) take priority until reset.<br>API: <code>POST /config/preview</code> with a config body; <code>POST /config/battery</code> with <code>{"volts": n}</code>.</footer>
+<footer>Unknown keys in the file are kept. A legacy <code>tz_offset_minutes</code> is converted to a rule when the form saves. Serial-console overrides (<code>tz</code>, <code>ntp server</code>, <code>audio volume</code>, <code>face</code>) take priority until reset.<br>API: <code>POST /config/preview</code> with a config body; <code>POST /config/battery</code> with <code>{"volts": n}</code>.</footer>
 </main><script>
 'use strict';
 const $ = id => document.getElementById(id);
@@ -88,6 +96,8 @@ function toForm(doc){
   $('volume').value=typeof doc.audio_volume==='number'?doc.audio_volume:DEFAULT_VOLUME;
   $('volumeout').textContent=$('volume').value;
   $('divider').value=typeof doc.battery_divider==='number'?doc.battery_divider:'';
+  $('face').value=doc.face==='router'?'router':'clock';
+  $('dashboard').value=typeof doc.dashboard_url==='string'?doc.dashboard_url:'';
 }
 function fromForm(){
   const doc={...base};
@@ -98,8 +108,11 @@ function fromForm(){
   doc.audio_volume=Number($('volume').value);
   const divider=$('divider').value.trim();
   if(divider)doc.battery_divider=Number(divider);else delete doc.battery_divider;
+  doc.face=$('face').value;
+  const dashboard=$('dashboard').value.trim();
+  if(dashboard)doc.dashboard_url=dashboard;else delete doc.dashboard_url;
   const out={};
-  for(const k of ['tz','ntp_server','audio_volume','battery_divider'])if(k in doc)out[k]=doc[k];
+  for(const k of ['tz','ntp_server','audio_volume','battery_divider','face','dashboard_url'])if(k in doc)out[k]=doc[k];
   for(const k in doc)if(!(k in out))out[k]=doc[k];
   return out;
 }
@@ -138,6 +151,8 @@ async function preview(){
   lines.push('NTP: '+(data.ntp_server||'DHCP option 42, then pool.ntp.org'));
   lines.push('Audio volume '+data.audio_volume);
   lines.push('Battery ratio '+data.battery_divider.toFixed(3)+(data.battery_v!==undefined?' → reads '+data.battery_v.toFixed(2)+' V now':''));
+  lines.push('Watch face: '+data.face);
+  lines.push('Router dashboard: '+(data.dashboard_url||'not configured'));
   box.textContent=lines.join('\n');
 }
 function versionName(){
@@ -171,6 +186,7 @@ async function load(){
     if(s.tz&&s.tz.source==='cli')notes.push('time zone '+s.tz.rule+' (tz reset)');
     if(s.sntp&&s.sntp.source==='manual')notes.push('NTP server (ntp reset)');
     if(s.audio&&s.audio.volume_source==='cli')notes.push('audio volume '+s.audio.volume+' (audio volume reset)');
+    if(s.face&&s.face.source==='cli')notes.push('watch face '+s.face.name+' (face reset)');
     $('override').hidden=!notes.length;
     $('override').textContent=notes.length?'A serial-console override is in effect: '+notes.join(', ')+'.':'';
   }catch{}

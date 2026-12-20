@@ -1,5 +1,7 @@
 #include "events_mgr.h"
 #include "audio_mgr.h"
+#include "button_gesture.h"
+#include "civil_date.h"
 #include "model.h"
 #include "sha1.h"
 #include "sntp_mgr.h"
@@ -17,6 +19,7 @@
 #include "driver/gpio.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
@@ -95,14 +98,16 @@ static bool ensure_init(void)
 
 /* ---- loading ---- */
 
-static size_t read_file(const char *path)
+/* Returns bytes read (0 when empty); *failed distinguishes I/O errors. */
+static size_t read_file(const char *path, bool *failed)
 {
+    *failed = false;
     FILE *f = fopen(path, "rb");
-    if (!f) return 0;
+    if (!f) { *failed = true; return 0; }
     size_t n = fread(s_file_buf, 1, STORAGE_JSON_MAX + 1, f);
-    if (ferror(f)) n = 0;
-    if (fclose(f)) n = 0;
-    return n;
+    if (ferror(f)) *failed = true;
+    if (fclose(f)) *failed = true;
+    return *failed ? 0 : n;
 }
 
 static void hash_of(const char *data, size_t n, uint32_t hash[5])
@@ -150,8 +155,10 @@ void events_mgr_reload_locked(void)
         char path[STORAGE_PATH_MAX], err[EVENT_ERROR_MAX];
         snprintf(path, sizeof path, "%s/events/%s", storage_root(volume), s_names[i]);
         if (set->count == EVENTS_MAX) { add_bad(set, s_names[i], "more than 32 events"); continue; }
-        size_t n = read_file(path);
-        if (!n || n > STORAGE_JSON_MAX) { add_bad(set, s_names[i], "cannot read file (1 byte to 16 KiB)"); continue; }
+        bool read_failed;
+        size_t n = read_file(path, &read_failed);
+        if (read_failed) { add_bad(set, s_names[i], "cannot read file"); continue; }
+        if (!n || n > STORAGE_JSON_MAX) { add_bad(set, s_names[i], "file must be 1 byte to 16 KiB"); continue; }
         if (!event_parse(s_file_buf, n, &set->event[set->count], err)) { add_bad(set, s_names[i], err); continue; }
         slot_t *slot = &set->slot[set->count++];
         snprintf(slot->name, sizeof slot->name, "%s", s_names[i]);
@@ -192,8 +199,6 @@ void events_mgr_reload_locked(void)
 }
 
 /* ---- scheduling (s_lock held) ---- */
-
-static int64_t floor_div(int64_t a, int64_t b) { return a / b - (a % b != 0 && (a < 0) != (b < 0)); }
 
 static int64_t next_after(const event_t *e, int64_t after, const tz_rule_t *tz)
 {
@@ -265,7 +270,7 @@ static void make_job(job_t *job, job_kind_t kind, const set_t *set, const slot_t
 /* Disarm fired or expired once events and record due; one rewrite per tick. */
 static void maintain_once(set_t *set, int64_t now, const tz_rule_t *tz, job_t *job)
 {
-    int64_t local_now = now + (int64_t)tz_rule_offset_minutes(tz, now, NULL) * 60;
+    int64_t local_now = event_local_unix(tz, now);
     for (int i = 0; i < set->count; ++i) {
         event_t *e = &set->event[i];
         slot_t *slot = &set->slot[i];
@@ -277,12 +282,12 @@ static void maintain_once(set_t *set, int64_t now, const tz_rule_t *tz, job_t *j
         if (!e->once || !e->armed) continue;
         /* All-day events never fire; they are judged by day instead. */
         bool all_day = event_times_all_day(&e->times);
-        int64_t today = floor_div(local_now, 86400), day, next_local = -1;
+        int64_t today = civil_floor_div(local_now, 86400), day, next_local = -1;
         if (all_day && event_next_day(&e->rule, today, &day)) next_local = day * 86400;
         else if (!all_day && slot->next_unix >= 0)
-            next_local = slot->next_unix + (int64_t)tz_rule_offset_minutes(tz, slot->next_unix, NULL) * 60;
+            next_local = event_local_unix(tz, slot->next_unix);
         /* A missed occurrence must not wait for the next match. */
-        bool missed = e->has_due && (all_day ? today > floor_div(e->due_local, 86400) : local_now > e->due_local);
+        bool missed = event_once_expired(e, local_now);
         if (next_local < 0 || missed) {
             ESP_LOGI(TAG, "expired: %s (%s)", e->title, slot->name);
             e->armed = false;
@@ -395,12 +400,14 @@ static void run_job(const job_t *job)
         why = "active volume changed";
     } else {
         snprintf(path, sizeof path, "%s/%s", storage_root(volume), relative);
-        size_t n = read_file(path);
+        bool read_failed;
+        size_t n = read_file(path, &read_failed);
         uint32_t hash[5];
         if (n) hash_of(s_file_buf, n, hash);
         cJSON *json = n && n <= STORAGE_JSON_MAX && !memcmp(hash, job->hash, sizeof hash)
                     ? cJSON_ParseWithLength(s_file_buf, n) : NULL;
-        if (!n) why = "cannot read file";
+        if (read_failed) why = "cannot read file";
+        else if (!n || n > STORAGE_JSON_MAX) why = "file must be 1 byte to 16 KiB";
         else if (!json) reload = true;   /* replaced since it was loaded: use the new file */
         else {
             cJSON *value = job->kind == JOB_DISARM ? cJSON_CreateFalse() : cJSON_CreateString(job->due);
@@ -429,13 +436,21 @@ static void run_job(const job_t *job)
 
 static void poll_buttons(void)
 {
-    static uint8_t low[sizeof s_buttons / sizeof s_buttons[0]];
-    for (size_t i = 0; i < sizeof s_buttons / sizeof s_buttons[0]; ++i) {
-        if (gpio_get_level(s_buttons[i])) { low[i] = 0; continue; }
-        if (low[i] < 2 && ++low[i] == 2 && audio_mgr_owner() != AUDIO_OWNER_NONE) {
-            ESP_LOGI(TAG, "button GPIO%d: stopping playback", (int)s_buttons[i]);
-            audio_mgr_stop();
-        }
+    _Static_assert(sizeof s_buttons / sizeof s_buttons[0] == BUTTON_GESTURE_COUNT,
+                   "update BUTTON_GESTURE_COUNT");
+    static button_gesture_t gesture;
+    bool down[BUTTON_GESTURE_COUNT];
+    for (size_t i = 0; i < BUTTON_GESTURE_COUNT; ++i)
+        down[i] = gpio_get_level(s_buttons[i]) == 0;
+    button_gesture_event_t event = button_gesture_poll(&gesture, down, esp_timer_get_time() / 1000);
+    if (event.short_mask && audio_mgr_owner() != AUDIO_OWNER_NONE) {
+        ESP_LOGI(TAG, "button short press: stopping playback");
+        audio_mgr_stop();
+    }
+    if (event.long_mask) {
+        rlcd_face_t next = model_face_get(NULL) == RLCD_FACE_CLOCK ? RLCD_FACE_ROUTER : RLCD_FACE_CLOCK;
+        ESP_LOGI(TAG, "button long press: face %s", rlcd_face_name(next));
+        model_face_set(next);
     }
 }
 

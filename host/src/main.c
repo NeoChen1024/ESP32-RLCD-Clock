@@ -1,9 +1,13 @@
 #define _DEFAULT_SOURCE
 #include "sdl3_backend.h"
 #include "event_file.h"
+#include "face.h"
 #include "leap_table.h"
+#include "router_model.h"
+#include "router_client.h"
 #include "time_model.h"
 #include "render_faces.h"
+#include "render_router.h"
 #include "u8g2.h"
 
 #include <SDL3/SDL.h>
@@ -22,6 +26,7 @@ typedef struct {
     sync_state_t sync;
     bool wifi_lost;
     bool low_battery;
+    rlcd_face_t face;
 } sim_controls_t;
 
 static void usage(FILE *out, const char *program)
@@ -30,11 +35,17 @@ static void usage(FILE *out, const char *program)
             "Usage: %s [--scale N] [--pbm PATH] [--bmp PATH] [--png PATH]\n"
             "          [--events DIR] [--tz RULE] [--at YYYY-MM-DDTHH:MM:SS]\n"
             "          [--leap FILE] [--low-battery VOLTS]\n"
+            "          [--face clock|router] [--router-json FILE]\n"
+            "          [--router-url URL] [--router-wait SECONDS]\n"
             "       %s --help\n"
             "--events reads <name>.json event files from DIR into the upcoming list.\n"
             "--tz sets a POSIX TZ rule instead of the system zone; --at starts the\n"
             "clock at that local time. --leap uses a leap-seconds.list for TAI-UTC.\n"
-            "--low-battery shows the low-battery screen with that voltage.\n",
+            "--low-battery shows the low-battery screen with that voltage.\n"
+            "--face router shows the RouterDebian face; --router-json loads one\n"
+            "snapshot, or an SSE/JSON-lines capture to build the WAN history.\n"
+            "--router-url streams /events live from a RouterDebian dashboard; in\n"
+            "headless mode --router-wait SECONDS collects that much history first.\n",
             program, program);
 }
 
@@ -48,6 +59,7 @@ typedef struct {
     leap_table_t leap;
     int event_count;
     event_t events[EVENTS_MAX];
+    router_view_t router;
 } sim_world_t;
 
 static int compare_names(const void *a, const void *b)
@@ -65,8 +77,10 @@ static void load_events(sim_world_t *w)
     int n = 0;
     struct dirent *entry;
     while ((entry = readdir(dir)) && n < 256) {
-        size_t len = strlen(entry->d_name);
-        if (len > 5 && !strcmp(entry->d_name + len - 5, ".json")) names[n++] = strdup(entry->d_name);
+        char relative[STORAGE_REL_MAX];
+        int len = snprintf(relative, sizeof relative, "events/%s", entry->d_name);
+        if (len < 0 || (size_t)len >= sizeof relative || !storage_file_allowed(relative)) continue;
+        names[n++] = strdup(entry->d_name);
     }
     closedir(dir);
     qsort(names, (size_t)n, sizeof names[0], compare_names);
@@ -81,18 +95,84 @@ static void load_events(sim_world_t *w)
     fprintf(stderr, "events: %d loaded from %s\n", w->event_count, w->events_dir);
 }
 
+static void apply_router_snapshot(router_view_t *view, const router_snapshot_t *snap)
+{
+    view->snapshot = *snap;
+    view->link.connected = true;
+    if (snap->has_wan && snap->wan_rated)
+        router_history_push(&view->history, snap->wan_rx_bps, snap->wan_tx_bps);
+}
+
+/* --router-json: one JSON snapshot, or SSE data: lines / JSON lines. */
+static bool load_router_data(const char *path, router_view_t *view)
+{
+    FILE *f = fopen(path, "rb");
+    if (!f) { perror(path); return false; }
+    router_snapshot_init(&view->snapshot);
+    router_history_clear(&view->history);
+    memset(&view->link, 0, sizeof view->link);
+    view->link.configured = true;
+    snprintf(view->link.url, sizeof view->link.url, "%s", "http://192.0.2.1:8180");
+    if (fseek(f, 0, SEEK_END) || ftell(f) < 0) { fclose(f); return false; }
+    long size = ftell(f);
+    rewind(f);
+    char *data = malloc((size_t)size + 1);
+    if (!data || fread(data, 1, (size_t)size, f) != (size_t)size) {
+        free(data);
+        fclose(f);
+        return false;
+    }
+    fclose(f);
+    data[size] = 0;
+    int loaded = 0;
+    router_snapshot_t snap;
+    if (router_snapshot_parse(data, (size_t)size, &snap)) {
+        apply_router_snapshot(view, &snap);
+        loaded = 1;
+    } else {
+        char *line = data;
+        while (line <= data + size) {
+            char *nl = strchr(line, '\n');
+            size_t len = nl ? (size_t)(nl - line) : strlen(line);
+            while (len && line[len - 1] == '\r') line[--len] = 0;
+            const char *p = line;
+            line[len] = 0;
+            if (!strncmp(p, "data:", 5)) {
+                p += 5;
+                if (*p == ' ') p++;
+            } else if (*p == ':' || !*p) {
+                p = "";
+            }
+            if (*p && router_snapshot_parse(p, strlen(p), &snap)) {
+                apply_router_snapshot(view, &snap);
+                loaded++;
+            }
+            if (!nl) break;
+            line = nl + 1;
+        }
+    }
+    free(data);
+    if (!loaded) {
+        fprintf(stderr, "router-json: no valid RouterDebian snapshot in %s\n", path);
+        view->link.configured = false;
+        return false;
+    }
+    return true;
+}
+
 static void apply_world(clock_model_t *m, const sim_world_t *w)
 {
     m->unix_ms += w->clock_offset_ms;
     int64_t unix_s = m->unix_ms / 1000;
-    tz_rule_t tz = w->tz;
+    tz_rule_t fixed;
+    const tz_rule_t *tz = &w->tz;
     if (w->have_tz) m->tz_offset_min = tz_rule_offset_minutes(&w->tz, unix_s, NULL);
-    else tz_rule_fixed(m->tz_offset_min, &tz);
+    else { tz_rule_fixed(m->tz_offset_min, &fixed); tz = &fixed; }
     if (w->have_leap) {
         m->tai_minus_utc_s = leap_table_tai_minus_utc(&w->leap, unix_s);
         m->leap = unix_s >= w->leap.expires_unix_s ? LEAP_TABLE_EXPIRED : LEAP_TABLE_CURRENT;
     }
-    m->event_count = (uint8_t)event_upcoming(w->events, w->event_count, &tz, unix_s,
+    m->event_count = (uint8_t)event_upcoming(w->events, w->event_count, tz, unix_s,
                                              m->events, FACE_EVENTS_MAX);
 }
 
@@ -119,13 +199,20 @@ static bool parse_at(const char *text, sim_world_t *w)
 }
 
 /* The low-battery screen in place of the face, as the firmware draws it. */
-static void render_frame_for(u8g2_t *g, const clock_model_t *m, float low_battery_v)
+static void render_frame_for(u8g2_t *g, const clock_model_t *m, const router_view_t *rv,
+                             rlcd_face_t face, float low_battery_v)
 {
-    if (low_battery_v < 0) { render_face(g, m); return; }
-    int y, mo, d, wd, h, mi, s;
-    civil_fields(m, m->tz_offset_min, &y, &mo, &d, &wd, &h, &mi, &s);
-    char since[32];
-    snprintf(since, sizeof since, "%04d-%02d-%02d %02d:%02d", y, mo, d, h, mi);
+    if (low_battery_v < 0) {
+        if (face == RLCD_FACE_ROUTER) render_router_face(g, rv, m);
+        else render_face(g, m);
+        return;
+    }
+    char since[32] = "";
+    if (m->time_valid) {
+        civil_time_t c;
+        civil_fields(m, m->tz_offset_min, &c);
+        snprintf(since, sizeof since, "%04d-%02d-%02d %02d:%02d", c.year, c.month, c.day, c.hour, c.minute);
+    }
     render_low_battery(g, low_battery_v, 10, since);
 }
 
@@ -148,17 +235,12 @@ static bool sync_is_valid(sync_state_t sync)
 
 static sync_state_t next_sync_state(sync_state_t sync)
 {
-    switch (sync) {
-    case SYNC_BOOT_UNS: return SYNC_SYNCING;
-    case SYNC_SYNCING:  return SYNC_NTP_OK;
-    case SYNC_NTP_OK:   return SYNC_HOLDOVER;
-    case SYNC_HOLDOVER: return SYNC_RTC_HOLD;
-    case SYNC_RTC_HOLD: return SYNC_TIME_UNSAFE;
-    case SYNC_WIFI_LOST:
-    case SYNC_TIME_UNSAFE:
-        return SYNC_BOOT_UNS;
-    }
-    return SYNC_BOOT_UNS;
+    static const sync_state_t next[] = {
+        SYNC_SYNCING, SYNC_NTP_OK, SYNC_HOLDOVER, SYNC_RTC_HOLD,
+        SYNC_BOOT_UNS, SYNC_TIME_UNSAFE, SYNC_BOOT_UNS,
+    };
+    _Static_assert(sizeof next / sizeof next[0] == SYNC_TIME_UNSAFE + 1, "update next_sync_state");
+    return next[sync];
 }
 
 static void apply_sim_controls(clock_model_t *model, const sim_controls_t *controls)
@@ -176,6 +258,10 @@ int main(int argc, char **argv)
     const char *bmp_path = NULL;
     const char *png_path = NULL;
     const char *at = NULL;
+    const char *router_json = NULL;
+    const char *router_url = NULL;
+    int router_wait = 0;
+    rlcd_face_t initial_face = RLCD_FACE_CLOCK;
     float low_battery_v = -1;
     static sim_world_t world;
     for (int i = 1; i < argc; i++) {
@@ -226,9 +312,13 @@ int main(int argc, char **argv)
             world.have_leap = true;
             ++i;
         } else if (strcmp(argv[i], "--low-battery") == 0) {
-            char *end = NULL;
-            if (i + 1 < argc) low_battery_v = strtof(argv[i + 1], &end);
-            if (i + 1 >= argc || !end || *end || low_battery_v < 0 || low_battery_v > 9.99f) {
+            if (i + 1 >= argc) {
+                fprintf(stderr, "--low-battery expects a voltage such as 3.05\n");
+                return 2;
+            }
+            char *end;
+            low_battery_v = strtof(argv[i + 1], &end);
+            if (*end || low_battery_v < 0 || low_battery_v > 9.99f) {
                 fprintf(stderr, "--low-battery expects a voltage such as 3.05\n");
                 return 2;
             }
@@ -239,6 +329,37 @@ int main(int argc, char **argv)
                 return 2;
             }
             at = argv[++i];
+        } else if (strcmp(argv[i], "--face") == 0) {
+            if (i + 1 >= argc || !rlcd_face_parse(argv[i + 1], &initial_face)) {
+                fprintf(stderr, "--face expects clock or router\n");
+                return 2;
+            }
+            ++i;
+        } else if (strcmp(argv[i], "--router-json") == 0) {
+            if (i + 1 >= argc) {
+                fprintf(stderr, "--router-json expects a file\n");
+                return 2;
+            }
+            router_json = argv[++i];
+        } else if (strcmp(argv[i], "--router-url") == 0) {
+            if (i + 1 >= argc || !router_url_valid(argv[i + 1])) {
+                fprintf(stderr, "--router-url expects http://host[:port]\n");
+                return 2;
+            }
+            router_url = argv[++i];
+        } else if (strcmp(argv[i], "--router-wait") == 0) {
+            if (i + 1 >= argc) {
+                fprintf(stderr, "--router-wait expects seconds\n");
+                return 2;
+            }
+            char *end;
+            long seconds = strtol(argv[i + 1], &end, 10);
+            if (*end || seconds < 0 || seconds > 3600) {
+                fprintf(stderr, "--router-wait expects seconds from 0 to 3600\n");
+                return 2;
+            }
+            router_wait = (int)seconds;
+            ++i;
         } else {
             fprintf(stderr, "unknown option: %s\n", argv[i]);
             usage(stderr, argv[0]);
@@ -251,6 +372,27 @@ int main(int argc, char **argv)
         return 2;
     }
     if (world.events_dir) load_events(&world);
+    if (router_json && router_url) {
+        fprintf(stderr, "--router-json and --router-url cannot be combined\n");
+        return 2;
+    }
+    if (router_url) {
+        if (!host_router_client_start(router_url)) {
+            fprintf(stderr, "cannot start RouterDebian stream at %s\n", router_url);
+            return 1;
+        }
+    } else if (router_json) {
+        if (!load_router_data(router_json, &world.router)) return 2;
+    } else {
+        router_snapshot_init(&world.router.snapshot);
+        router_history_clear(&world.router.history);
+        memset(&world.router.link, 0, sizeof world.router.link);
+        if (initial_face == RLCD_FACE_ROUTER) {
+            world.router.link.configured = true;
+            snprintf(world.router.link.url, sizeof world.router.link.url, "http://192.0.2.1:8180");
+            snprintf(world.router.link.error, sizeof world.router.link.error, "no --router-url or --router-json data");
+        }
+    }
 
     if (pbm_path || bmp_path || png_path) {
         /* Headless: render one frame and save, no SDL window. */
@@ -258,10 +400,24 @@ int main(int argc, char **argv)
         sdl3_backend_setup_u8g2(&u8g2);
         u8g2_InitDisplay(&u8g2);
         u8g2_SetPowerSave(&u8g2, 0);
+        if (router_url) {
+            if (router_wait > 0) {
+                struct timespec ts = {.tv_sec = router_wait};
+                nanosleep(&ts, NULL);
+            } else {
+                for (int i = 0; i < 100; ++i) {
+                    host_router_client_get(&world.router);
+                    if (world.router.snapshot.valid) break;
+                    struct timespec ts = {.tv_nsec = 50 * 1000 * 1000L};
+                    nanosleep(&ts, NULL);
+                }
+            }
+            host_router_client_get(&world.router);
+        }
         clock_model_t model;
         time_model_now(&model);
         apply_world(&model, &world);
-        render_frame_for(&u8g2, &model, low_battery_v);
+        render_frame_for(&u8g2, &model, &world.router, initial_face, low_battery_v);
         u8g2_SendBuffer(&u8g2);
         bool ok = true;
         if (pbm_path) ok &= sdl3_backend_save_pbm(pbm_path);
@@ -286,6 +442,7 @@ int main(int argc, char **argv)
         .sync = SYNC_NTP_OK,
         .wifi_lost = false,
         .low_battery = false,
+        .face = initial_face,
     };
 
     Uint64 perf_freq = SDL_GetPerformanceFrequency();
@@ -315,6 +472,9 @@ int main(int argc, char **argv)
                 case SDLK_E:
                     if (world.events_dir) load_events(&world);
                     break;
+                case SDLK_F:
+                    controls.face = controls.face == RLCD_FACE_CLOCK ? RLCD_FACE_ROUTER : RLCD_FACE_CLOCK;
+                    break;
                 default: break;
                 }
             }
@@ -324,12 +484,13 @@ int main(int argc, char **argv)
         time_model_now(&model);
         apply_world(&model, &world);
         apply_sim_controls(&model, &controls);
-        render_frame_for(&u8g2, &model, low_battery_v);
+        if (router_url) host_router_client_get(&world.router);
+        render_frame_for(&u8g2, &model, &world.router, controls.face, low_battery_v);
         u8g2_SendBuffer(&u8g2);
 
         /* ---- 15 Hz frame cap ---- */
         Uint64 t1 = SDL_GetPerformanceCounter();
-        Sint64 elapsed_ms = (Sint64)((t1 - t0) * 1000 / (perf_freq ? perf_freq : 1));
+        Sint64 elapsed_ms = (Sint64)((t1 - t0) * 1000 / perf_freq);
         if (elapsed_ms < FRAME_MS) {
             SDL_Delay((Uint32)(FRAME_MS - elapsed_ms));
         }

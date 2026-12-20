@@ -170,6 +170,12 @@ The buttons and Stop end any playback, not only events. An event
 interrupts playback the user started; a user Play replaces a ringing event.
 Snooze is out of scope for the first version.
 
+A short press (released before one second) stops playback. A long press
+(held for at least one second) toggles the active face between the clock and
+RouterDebian faces; it does not also stop playback. The face choice is a
+RAM-only CLI-style override: it lasts until reset, reboot or `face reset`,
+and does not rewrite the selected config or write to flash.
+
 ## Diagnostics
 
 - `events` (CLI) lists each file with its title, flags, next occurrence and

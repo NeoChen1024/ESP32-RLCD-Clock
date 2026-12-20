@@ -11,6 +11,7 @@ detailed contract document:
 | [network.md](network.md) | Wi-Fi modes, known-network secrets, HTTP endpoints |
 | [events.md](events.md) | Scheduled events and alarms: rules, priority, once events, upcoming list |
 | [power.md](power.md) | Battery threshold, low-battery screen and deep sleep |
+| [router_face.md](router_face.md) | Second face and the RouterDebian dashboard stream client |
 | [hardware_notes.md](hardware_notes.md) | Wiring, panel behavior, RTC power boundary |
 
 Build and usage instructions are in the [README](../README.md). Remaining
@@ -23,7 +24,10 @@ work and agreed scope are in the
 from the same sources:
 
 - **Display:** `time_model` (time-scale arithmetic), `render_faces` (the
-  single 400×300 u8g2 face), `frame_export` (PBM/BMP).
+  clock face), `router_model` and `render_router` (the RouterDebian
+  dashboard face, [router_face](router_face.md)), `frame_export` (PBM/BMP).
+- **Stream:** `gzip_stream` decodes the dashboard's compression stream
+  ([router_face](router_face.md)).
 - **Time:** `tz_rule`, `leap_table` with `sha1`, `clock_health` (time
   state and SNTP policy), `rtc_clock`.
 - **Storage and audio:** `storage_files` (managed paths, validation,
@@ -51,11 +55,12 @@ target exports are byte-comparable.
 | `audio_out` | 7 | Feeds decoded PCM to the codec ([audio](audio.md#pipeline)) |
 | `display` | 5 | Builds the model and renders once per second, aligned to the wall-clock second, bounded by monotonic time across clock steps |
 | `audio_in` | 5 | Reads and decodes sound files into the PSRAM stream buffer |
+| `router` | 3 | Reads the RouterDebian dashboard `/events` stream into the router face model ([router_face](router_face.md)) |
 | `httpd` | 5 | HTTP server; file transfers are handed to `http_files` |
 | `http_files` | 4 | Serialized file transfers and the `/events` and `/config` APIs, one in flight and one queued |
 | `rtc_writer` | 4 | RTC writes after SNTP, and the per-minute RTC cross-check |
 | `power` | 6 | Created only for the [low-battery shutdown](power.md#low-battery-sleep), which ends in deep sleep |
-| `events` | 4 | Polls the buttons every 100 ms; once per wall-clock second fires due events, rewrites once events and refreshes the upcoming list ([events](events.md)) |
+| `events` | 4 | Polls the buttons every 100 ms (short press stops playback, long press toggles the face); once per wall-clock second fires due events, rewrites once events and refreshes the upcoming list ([events](events.md)) |
 | `tcpip_thread` | IDF | lwIP, SNTP and the DHCP option-42 capture; all `sntp_mgr` state changes run here |
 | default event loop | IDF | Wi-Fi state machine, scans and retries |
 | console | main | USB-Serial/JTAG REPL (`linenoise` in dumb mode) |
@@ -67,7 +72,8 @@ Boot order (`app_main`):
    low-battery screen and sleep again.
 2. Wi-Fi, SNTP, RTC.
 3. The display task.
-4. Storage mount, then config, leap table, known networks and events.
+4. Storage mount, then the router stream task, config, leap table, known
+   networks and events.
 5. Audio, the events task, then HTTP.
 6. The CLI.
 
@@ -78,6 +84,9 @@ Boot order (`app_main`):
   [storage](storage.md#ownership).
 - **Framebuffer mutex:** serializes display refresh and HTTP snapshot
   rendering.
+- **Router model mutex:** guards the newest dashboard snapshot and WAN
+  history. The render task copies a view for drawing; the stream task
+  updates it on each SSE snapshot ([router_face](router_face.md)).
 - **Model spinlock:** guards the TZ rule and leap table. Short copies only;
   writers are config reloads and the CLI, readers are the display, HTTP and
   CLI.
@@ -97,9 +106,15 @@ Boot order (`app_main`):
    - TAI−UTC from the leap table;
    - SHTC3 and battery readings, each with its own validity flag;
    - the upcoming-event list from `events_mgr`.
-3. `render_faces` draws the face, masking time fields while the time state
-   is INVALID.
+3. `render_faces` draws the clock face, masking time fields while the time
+   state is INVALID; when the configured face is `router`,
+   `render_router` draws the newest RouterDebian snapshot instead.
 4. The ST7305 backend flushes the frame.
+
+The router stream task updates its snapshot and WAN history whenever the
+dashboard sends a Server-Sent Event (normally 1 Hz). The display task
+redraws the newest snapshot once per second, so a slow or absent stream
+never stalls the frame loop.
 
 SHTC3 readings are CRC-8 checked. Battery voltage is read on ADC1 channel 3
 through a 3× divider, and RSSI comes from `esp_wifi_sta_get_ap_info`.

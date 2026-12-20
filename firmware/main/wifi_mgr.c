@@ -322,10 +322,8 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
                 schedule_retry();
                 ESP_LOGI(TAG, "disconnected; reconnect %s", s_desired ? "scheduled" : "disabled");
             } else if (s_attempt) {
-                const wifi_event_sta_disconnected_t *d = data;
-                int reason = d ? d->reason : -1;
-                ESP_LOGI(TAG, "\"%s\" failed (reason %d)", s_status.ssid, reason);
-                (void)reason;
+                ESP_LOGI(TAG, "\"%s\" failed (reason %d)", s_status.ssid,
+                         ((const wifi_event_sta_disconnected_t *)data)->reason);
                 s_attempt = s_aborting = false;
                 try_next_candidate();               /* this candidate failed */
             } else if (s_status.state == WIFI_MGR_CONNECTED) {
@@ -388,9 +386,8 @@ static bool network_valid(const char *ssid, const char *password)
     return n <= 64;
 }
 
-bool wifi_mgr_connect(const char *ssid, const char *password, int timeout_s)
+bool wifi_mgr_connect(const char *ssid, const char *password)
 {
-    (void)timeout_s; /* legacy parameter; connect requests are asynchronous */
     if (!network_valid(ssid, password)) return false;
     wifi_mgr_network_t c = {0};
     memcpy(c.ssid, ssid, strlen(ssid));
@@ -404,10 +401,7 @@ bool wifi_mgr_set_known(const wifi_mgr_network_t *networks, unsigned count)
 {
     if (count > WIFI_MGR_KNOWN_MAX || (count && !networks)) return false;
     known_t k = { .count = count };
-    for (unsigned i = 0; i < count; ++i) {
-        if (!network_valid(networks[i].ssid, networks[i].password)) return false;
-        k.networks[i] = networks[i];
-    }
+    if (count) memcpy(k.networks, networks, count * sizeof k.networks[0]);
     esp_err_t err = esp_event_post(RLCD_WIFI_CONTROL, CONTROL_KNOWN, &k, sizeof k, portMAX_DELAY);
     memset(&k, 0, sizeof k);
     return err == ESP_OK;
@@ -426,6 +420,20 @@ void wifi_mgr_reset(void)
 void wifi_mgr_reconnect(void)
 {
     ESP_ERROR_CHECK(esp_event_post(RLCD_WIFI_CONTROL, CONTROL_RECONNECT, NULL, 0, portMAX_DELAY));
+}
+
+const char *wifi_mgr_state_name(wifi_mgr_state_t state)
+{
+    static const char *const names[] = {"disconnected", "connecting", "connected"};
+    _Static_assert(sizeof names / sizeof names[0] == WIFI_MGR_CONNECTED + 1, "update wifi_mgr_state_name");
+    return names[state];
+}
+
+const char *wifi_mgr_mode_name(wifi_mgr_mode_t mode)
+{
+    static const char *const names[] = {"auto", "manual", "off"};
+    _Static_assert(sizeof names / sizeof names[0] == WIFI_MGR_MODE_OFF + 1, "update wifi_mgr_mode_name");
+    return names[mode];
 }
 
 wifi_mgr_status_t wifi_mgr_status(void)

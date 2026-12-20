@@ -94,6 +94,7 @@ extern unsigned fake_clock_sets;
 void fake_dhcp(uint32_t ip);
 void fake_event(esp_event_base_t, int32_t, void *);
 void fake_drain(void);
+void fake_sta_disconnected(void);
 void fake_wifi_tick(void);
 extern const char *fake_server_name;
 extern unsigned fake_connect_calls, fake_start_calls, fake_scan_calls;

@@ -1,4 +1,5 @@
 #include "event_rule.h"
+#include "civil_date.h"
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
@@ -13,41 +14,6 @@ static void fail(char err[EVENT_ERROR_MAX], const char *format, ...)
     va_start(args, format);
     vsnprintf(err, EVENT_ERROR_MAX, format, args);
     va_end(args);
-}
-
-/* ---- civil calendar (Howard Hinnant's algorithms) ---- */
-
-static int64_t floor_div(int64_t a, int64_t b) { return a / b - (a % b != 0 && (a < 0) != (b < 0)); }
-
-static int64_t days_from_civil(int64_t y, unsigned m, unsigned d)
-{
-    y -= m <= 2;
-    int64_t era = (y >= 0 ? y : y - 399) / 400;
-    unsigned yoe = (unsigned)(y - era * 400);
-    unsigned doy = (153 * (m > 2 ? m - 3 : m + 9) + 2) / 5 + d - 1;
-    unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    return era * 146097 + (int64_t)doe - 719468;
-}
-
-static void civil_from_days(int64_t days, int *year, int *month, int *day)
-{
-    int64_t z = days + 719468;
-    int64_t era = (z >= 0 ? z : z - 146096) / 146097;
-    unsigned doe = (unsigned)(z - era * 146097);
-    unsigned yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-    unsigned doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    unsigned mp = (5 * doy + 2) / 153;
-    unsigned m = mp < 10 ? mp + 3 : mp - 9;
-    *year = (int)((int64_t)yoe + era * 400 + (m <= 2));
-    *month = (int)m;
-    *day = (int)(doy - (153 * mp + 2) / 5 + 1);
-}
-
-static int month_length(int y, int m)
-{
-    static const uint8_t length[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
-    bool leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
-    return length[m - 1] + (m == 2 && leap);
 }
 
 /* ---- field syntax ---- */
@@ -235,10 +201,10 @@ bool event_day_matches(const event_date_rule_t *r, int64_t day)
     int y, m, d;
     civil_from_days(day, &y, &m, &d);
     if (!year_allowed(r, y) || !(r->months >> (m - 1) & 1)) return false;
-    int length = month_length(y, m);
+    int length = civil_month_length(y, m);
     int from_end = length - d;
     if (!(r->days >> (d - 1) & 1) && !(from_end <= 6 && r->last_days >> from_end & 1)) return false;
-    int weekday = (int)(((day + 3) % 7 + 7) % 7);        /* 0 = Monday */
+    int weekday = civil_weekday(day);
     if (!(r->weekdays >> weekday & 1)) return false;
     return (r->nth >> ((d - 1) / 7) & 1) || (d + 7 > length && r->nth & 0x20);
 }
@@ -252,7 +218,7 @@ bool event_next_day(const event_date_rule_t *r, int64_t from_day, int64_t *out)
         if (!year_allowed(r, y)) {
             int next = next_year(r, y);
             if (!next) return false;
-            day = days_from_civil(next, 1, 1);
+            day = civil_days_from_civil(next, 1, 1);
             continue;
         }
         if (event_day_matches(r, day)) { *out = day; return true; }
@@ -357,7 +323,7 @@ bool event_next_local(const event_date_rule_t *r, const event_times_t *t,
                       int64_t after_local, int64_t *local)
 {
     if (event_times_all_day(t)) return false;
-    int64_t day = floor_div(after_local, 86400);
+    int64_t day = civil_floor_div(after_local, 86400);
     int32_t from = (int32_t)(after_local - day * 86400) + 1;
     if (from == 86400) { ++day; from = 0; }
     int64_t limit = day + EVENT_SEARCH_DAYS;

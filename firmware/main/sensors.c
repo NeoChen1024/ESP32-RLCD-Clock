@@ -29,7 +29,6 @@ static i2c_master_bus_handle_t      s_i2c_bus;
 static i2c_master_dev_handle_t      s_shtc3;
 static adc_oneshot_unit_handle_t    s_adc;
 static adc_cali_handle_t            s_adc_cali;
-static bool                         s_shtc3_present;
 i2c_master_bus_handle_t sensors_i2c_bus(void) { return s_i2c_bus; }
 
 /* ---- SHTC3 helpers ---- */
@@ -82,8 +81,7 @@ bool sensors_start(void)
 
     /* Probe SHTC3: wake + ID read would need a second transaction; a simple
      * write of WAKEUP succeeds iff the device answers. */
-    s_shtc3_present = shtc3_write_cmd(SHTC3_CMD_WAKEUP);
-    if (s_shtc3_present) {
+    if (shtc3_write_cmd(SHTC3_CMD_WAKEUP)) {
         /* SHTC3 needs ~240us after wakeup before measuring. */
         vTaskDelay(pdMS_TO_TICKS(1));
         ESP_LOGI(TAG, "SHTC3 present");
@@ -162,11 +160,8 @@ bool sensors_read_batt_raw(int *raw, int *pin_mv)
 
 bool sensors_read_batt_v(float *volts)
 {
-    int raw = 0;
-    if (!volts || !s_adc || !s_adc_cali ||
-        adc_oneshot_read(s_adc, BATT_ADC_CH, &raw) != ESP_OK) return false;
-    int mv = 0;
-    if (adc_cali_raw_to_voltage(s_adc_cali, raw, &mv) != ESP_OK) return false;
+    int raw, mv;
+    if (!sensors_read_batt_raw(&raw, &mv)) return false;
     *volts = s_batt_divider * (float)mv / 1000.0f;
     return true;
 }

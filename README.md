@@ -14,14 +14,15 @@ PCF85063A RTC. There is no GNSS or PPS. A three-state trust model
 ```
 AGENTS.md                                            env, hardware facts, bring-up gotchas
 common/                                              shared pure-C render, clock and storage code
-  time_model.{h,c} render_faces.{h,c} frame_export.{h,c} display_geometry.h
+  time_model.{h,c} render_faces.{h,c} router_model.{h,c} render_router.{h,c}
+  face.h frame_export.{h,c} display_geometry.h
   clock_health.{h,c} sensor_health.{h,c} storage_files.{h,c}
   tz_rule leap_table sha1 wav_format audio_source (WAV/FLAC decoding)
   event_rule event_file (scheduled events and the upcoming list)
 host/                                                host-first simulator (SDL3 + u8g2)
   src/    host platform code only: main, host_time glue, SDL3 backend
-  tests/  fifteen host tests, including sensor freshness, RTC policy, TZ/leap parsing, event rules, WAV/FLAC decoding, Wi-Fi secrets and config selection
-firmware/                                            ESP-IDF v6.0.2 target firmware
+  tests/  seventeen host tests, including sensor freshness, RTC policy, TZ/leap parsing, event rules, WAV/FLAC decoding, Wi-Fi secrets, config selection, router snapshots and gzip streaming
+firmware/                                            ESP-IDF v6.1.1 target firmware
   main/       app, CLI, Wi-Fi/SNTP/HTTP, storage/config, display, sensors, audio, events
   components/ u8g2 (submodule) + u8g2_st7305 SPI backend
 u8g2/                                                u8g2 submodule (drawing engine)
@@ -58,7 +59,7 @@ spec.
 
 ## Firmware (ESP32-S3 RLCD)
 
-ESP-IDF v6.0.2, a standalone `esp32s3` project in `firmware/`. The flash
+ESP-IDF v6.1.1, a standalone `esp32s3` project in `firmware/`. The flash
 holds a 4 MiB factory app and an 8 MiB FAT partition, with no OTA slots
 ([storage](docs/storage.md#volumes)).
 
@@ -76,8 +77,9 @@ button and `POST /fs/copy` copy files between the volumes.
 - **Known Wi-Fi networks:** copy `wifi.json.example` to `secrets/wifi.json`
   ([network](docs/network.md#known-networks)).
 - **Optional config:** copy `config.json.example` to
-  `config/<UTC timestamp>.json` for the time zone, NTP server and audio
-  volume ([storage](docs/storage.md#configuration-versions)).
+  `config/<UTC timestamp>.json` for the time zone, NTP server, audio
+  volume, watch face and RouterDebian dashboard URL
+  ([storage](docs/storage.md#configuration-versions)).
 - **Optional leap table:** an IERS `leap-seconds.list` as
   `time/leap-seconds.list` ([time](docs/time.md#time-scales)).
 - **Optional events:** alarms and reminders as `events/<name>.json`
@@ -94,6 +96,7 @@ Until Wi-Fi is configured, use `wifi connect` on the serial console.
 | `ntp status \| server <host> \| reset \| resync` | [SNTP sources](docs/time.md#time-sources) and time state |
 | `rtc status` | [RTC checks](docs/time.md#rtc) |
 | `tz [<POSIX rule> \| ±HH:MM \| minutes \| reset]` | [Local time](docs/time.md#local-time) |
+| `face [clock \| router \| reset]`, `router [status]` | [Watch face](docs/router_face.md) and dashboard stream |
 | `leap [status] \| reload` | [Leap table](docs/time.md#time-scales) |
 | `config [status] \| reload \| cleanup [sd\|flash] [confirm]` | [Config versions](docs/storage.md#configuration-versions) |
 | `audio play "<file>" [loop] \| stop \| volume [0-100\|reset] \| status` | [Playback](docs/audio.md) from the active volume |
@@ -144,18 +147,20 @@ trusted LAN only.
   - [network](docs/network.md)
   - [events](docs/events.md)
   - [power](docs/power.md)
+  - [router face](docs/router_face.md)
 - [Hardware notes](docs/hardware_notes.md): board wiring, panel behavior
   and RTC power boundary.
 - [AGENTS.md](AGENTS.md): the local bring-up runbook.
 
 ## Status
 
-- **Host simulator**: working — single face renders all time-scale fields
-  from the system clock, sync/Wi-Fi/battery states exercisable from the
-  keyboard, headless PBM/BMP/PNG export, 15 Hz frame cap, fifteen CTest targets.
-- **Firmware**: working — full UI ported to the panel and verified on
-  hardware (time/sensors/telemetry all live), Wi-Fi + SNTP + HTTP +
-  CLI bring-up complete, 1 Hz second-aligned refresh.
+- **Host simulator**: working — clock and RouterDebian faces render from
+  live data (including the live gzip SSE dashboard client), sync/Wi-Fi/battery
+  states exercisable from the keyboard, headless PBM/BMP/PNG export, 15 Hz
+  frame cap, eighteen CTest targets.
+- **Firmware**: working — both faces ported to the panel and verified on
+  hardware (time/sensors/telemetry and the 1 Hz RouterDebian stream live),
+  Wi-Fi + SNTP + HTTP + CLI bring-up complete, 1 Hz second-aligned refresh.
 - **Events**: scheduling, ringing, once events, the upcoming list and the
   `/events` web editor work on hardware.
 - **Settings**: the `/config` form editor, low-battery sleep and battery

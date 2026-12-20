@@ -2,6 +2,8 @@
 #define RLCD_CONFIG_MGR_H
 #include <stdbool.h>
 #include <stddef.h>
+#include "face.h"
+#include "router_model.h"
 #include "storage_files.h"
 #include "tz_rule.h"
 
@@ -13,6 +15,8 @@ typedef struct {
     char ntp_server[64];
     int audio_volume;   /* 0..100, AUDIO_DEFAULT_VOLUME when absent */
     float battery_divider;  /* POWER_DIVIDER_MIN..MAX, POWER_DIVIDER_DEFAULT when absent */
+    rlcd_face_t face;   /* RLCD_FACE_CLOCK when absent */
+    char dashboard_url[ROUTER_URL_MAX]; /* "" when streaming is disabled */
 } config_selection_t;
 
 /* Semantic validation of supported fields in a JSON config object.
@@ -29,7 +33,6 @@ bool config_mgr_parse(const char *text, size_t length, config_selection_t *parse
  * known Wi-Fi networks (wifi_secrets.h) and the events (events_mgr.h), so
  * volume mount changes refresh all of them. */
 void config_mgr_start(void);
-bool config_mgr_started(void);
 bool config_mgr_reload(void);
 /* Storage owner must already hold the shared mutex. */
 bool config_mgr_reload_locked(void);

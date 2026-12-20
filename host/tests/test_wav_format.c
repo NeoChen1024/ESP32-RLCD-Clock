@@ -21,7 +21,8 @@ static wav_result_t parse(wav_info_t *info)
 {
     FILE *f = fmemopen(buf, len, "rb");
     assert(f);
-    wav_result_t r = wav_parse(f, len, info);
+    audio_io_t io = audio_io_file(f, len);
+    wav_result_t r = wav_parse_io(&io, info);
     fclose(f);
     return r;
 }

@@ -5,6 +5,7 @@
 #include "power_mgr.h"
 #include "wifi_secrets.h"
 #include "model.h"
+#include "router_mgr.h"
 #include "sntp_mgr.h"
 #include "storage_mgr.h"
 #include "esp_log.h"
@@ -15,7 +16,6 @@
 
 static const char *TAG = "config";
 static config_selection_t s_selected;
-static bool s_started;
 
 static bool fail(char err[CONFIG_ERROR_MAX], const char *text)
 {
@@ -70,6 +70,24 @@ bool config_mgr_parse(const char *text, size_t length, config_selection_t *parse
         if (!ok) problem = "ntp_server: hostname or IPv4 address (letters, digits, . and -), or omitted";
         else memcpy(parsed->ntp_server, server->valuestring, n + 1);
     }
+    cJSON *face = cJSON_GetObjectItemCaseSensitive(json, "face");
+    if (!problem && face && !cJSON_IsNull(face)) {
+        rlcd_face_t value;
+        if (!cJSON_IsString(face) || !face->valuestring || !rlcd_face_parse(face->valuestring, &value))
+            problem = "face: \"clock\" or \"router\"";
+        else parsed->face = value;
+    }
+    cJSON *dash = cJSON_GetObjectItemCaseSensitive(json, "dashboard_url");
+    if (!problem && dash && !cJSON_IsNull(dash)) {
+        size_t n = cJSON_IsString(dash) && dash->valuestring ? strlen(dash->valuestring) : 0;
+        if (!n || n >= sizeof parsed->dashboard_url || !router_url_valid(dash->valuestring)) {
+            problem = "dashboard_url: http://host[:port], or omitted";
+        } else {
+            if (dash->valuestring[n - 1] == '/') n--;
+            memcpy(parsed->dashboard_url, dash->valuestring, n);
+            parsed->dashboard_url[n] = 0;
+        }
+    }
     cJSON_Delete(json);
     return problem ? fail(err, problem) : true;
 }
@@ -79,12 +97,14 @@ static bool parse_config(const char *path, config_selection_t *parsed, char err[
     FILE *f = fopen(path, "rb");
     if (!f) return fail(err, "cannot open file");
     char *buf = malloc(STORAGE_JSON_MAX + 1);
-    size_t length = buf ? fread(buf, 1, STORAGE_JSON_MAX + 1, f) : 0;
-    bool read_ok = buf && !ferror(f);
+    if (!buf) { fclose(f); return fail(err, "out of memory"); }
+    size_t length = fread(buf, 1, STORAGE_JSON_MAX + 1, f);
+    bool read_ok = !ferror(f);
     if (fclose(f)) read_ok = false;
-    bool ok = read_ok && length >= 2 && length <= STORAGE_JSON_MAX
-            ? config_mgr_parse(buf, length, parsed, err)
-            : fail(err, "file must be 2 bytes to 16 KiB");
+    bool ok;
+    if (!read_ok) ok = fail(err, "cannot read file");
+    else if (length < 2 || length > STORAGE_JSON_MAX) ok = fail(err, "file must be 2 bytes to 16 KiB");
+    else ok = config_mgr_parse(buf, length, parsed, err);
     free(buf);
     return ok;
 }
@@ -118,9 +138,11 @@ bool config_mgr_reload_locked(void)
         snprintf(next.volume, sizeof next.volume, "%s", volume);
     }
     model_tz_set_config(&next.tz);
+    model_face_set_config(next.face);
     audio_mgr_set_config_volume(next.audio_volume);
     power_mgr_set_battery_divider(next.battery_divider);
     sntp_mgr_set_config_server(next.ntp_server[0] ? next.ntp_server : NULL);
+    router_mgr_set_url(next.dashboard_url[0] ? next.dashboard_url : NULL);
     s_selected = next;
     if (next.found) ESP_LOGI(TAG, "selected %s/%s (TZ %s, NTP %s)",
                             next.volume, next.path, next.tz.text,
@@ -160,8 +182,5 @@ bool config_mgr_reload(void)
 }
 void config_mgr_start(void)
 {
-    s_started = true;
     config_mgr_reload();
 }
-/* Used by storage diagnostics after SD/flash mount changes. */
-bool config_mgr_started(void) { return s_started; }

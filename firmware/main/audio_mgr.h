@@ -16,12 +16,17 @@
  */
 
 typedef enum { AUDIO_IDLE = 0, AUDIO_PLAYING } audio_state_t;
+typedef enum {
+    AUDIO_VOLUME_SOURCE_CONFIG = 0,
+    AUDIO_VOLUME_SOURCE_CLI,
+    AUDIO_VOLUME_SOURCE_PLAYBACK,   /* per-event volume */
+} audio_volume_source_t;
 
 typedef struct {
     bool available;             /* codec initialized */
     audio_state_t state;
     int volume;                 /* 0..100, effective */
-    bool volume_override;       /* CLI value in effect instead of config */
+    audio_volume_source_t volume_source;
     uint32_t owner;             /* AUDIO_OWNER_* of the current playback */
     char volume_name[8];
     char relative[STORAGE_REL_MAX];
@@ -43,11 +48,11 @@ bool audio_mgr_start(void);
  * longer than the limit (which then plays exactly once), is not cut. */
 #define AUDIO_LOOP_LIMIT_MS (10U * 60U * 1000U)
 
-/* Queue playback of a managed sounds/<name>.wav or .flac file from the
- * active storage volume; replaces any current one. Returns false if the
- * request is malformed or the queue is full; open and format errors are
- * reported through last_error. */
-bool audio_mgr_play(const char *relative, bool loop);
+/* Queue playback of a managed sounds/<name>.wav or .flac file (bare name or
+ * sounds/ path) from the active storage volume; replaces any current one.
+ * Returns false if the request is malformed or the queue is full; open and
+ * format errors are reported through last_error. */
+bool audio_mgr_play(const char *name, bool loop);
 /* Who started the queued or current playback: nobody, the user (CLI, HTTP),
  * or an event ring id (AUDIO_OWNER_EVENT and above, chosen by events_mgr). */
 #define AUDIO_OWNER_NONE  0u

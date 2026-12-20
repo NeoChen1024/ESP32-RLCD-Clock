@@ -13,6 +13,7 @@
 #include "http_srv.h"
 #include "nvs_flash.h"
 #include "power_mgr.h"
+#include "router_mgr.h"
 #include "rtc_mgr.h"
 #include "sensors.h"
 #include "storage_mgr.h"
@@ -58,6 +59,9 @@ void app_main(void)
 
     /* Optional removable storage; a failed mount must not stop the clock. */
     storage_mgr_start();
+    if (!router_mgr_start()) {
+        ESP_LOGW(TAG, "router dashboard stream unavailable");
+    }
     config_mgr_start();
     /* Needs the shared I2C bus from sensors_start(). */
     if (!audio_mgr_start()) {
@@ -71,6 +75,6 @@ void app_main(void)
         ESP_LOGE(TAG, "http_srv_start failed");
     }
 
-    ESP_LOGI(TAG, "ready — type `help` (commands: wifi, ntp, rtc, tz, leap, config, events, audio, power, sensor, sd, flash, http)");
+    ESP_LOGI(TAG, "ready — type `help` (commands: wifi, ntp, rtc, tz, face, router, leap, config, events, audio, power, sensor, sd, flash, http)");
     cli_start();   /* blocks forever: REPL on USB-Serial/JTAG */
 }

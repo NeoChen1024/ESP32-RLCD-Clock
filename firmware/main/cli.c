@@ -21,18 +21,9 @@
 #include "sensors.h"
 #include "storage_mgr.h"
 #include "power_mgr.h"
+#include "router_mgr.h"
 #include "sntp_mgr.h"
 #include "wifi_mgr.h"
-static const char *state_str(wifi_mgr_state_t s)
-{
-    switch (s) {
-    case WIFI_MGR_DISCONNECTED: return "disconnected";
-    case WIFI_MGR_CONNECTING:   return "connecting";
-    case WIFI_MGR_CONNECTED:    return "connected";
-    }
-    return "?";
-}
-
 /* ---- wifi <connect|status|disconnect> ... ---- */
 static int cmd_wifi(int argc, char **argv)
 {
@@ -47,7 +38,7 @@ static int cmd_wifi(int argc, char **argv)
         }
         const char *pass = argc >= 4 ? argv[3] : "";
         printf("connecting to \"%s\" ...\n", argv[2]);
-        if (!wifi_mgr_connect(argv[2], pass, 0)) {
+        if (!wifi_mgr_connect(argv[2], pass)) {
             printf("failed to start connect\n");
             return 1;
         }
@@ -64,7 +55,7 @@ static int cmd_wifi(int argc, char **argv)
             if (secrets.found) printf("known: %u from %s/%s\n", secrets.count, secrets.volume, STORAGE_WIFI_SECRETS);
             else printf("known: none (no valid %s)\n", STORAGE_WIFI_SECRETS);
         }
-        printf("state: %s\n", state_str(st.state));
+        printf("state: %s\n", wifi_mgr_state_name(st.state));
         printf("ssid:  %s\n", st.ssid[0] ? st.ssid : "-");
         printf("ip:    %s\n", st.ip[0] ? st.ip : "-");
         if (st.rssi_dbm != 0) printf("rssi:  %d dBm\n", st.rssi_dbm);
@@ -201,34 +192,40 @@ static int cmd_tz(int argc, char **argv)
         p++;
     }
     int minutes = 0;
-    if (strchr(p, ':')) {
-        /* HH:MM */
+    size_t len = strlen(p);
+    const char *colon = strchr(p, ':');
+    if (colon) {
+        /* HH:MM with digits only */
+        size_t hlen = (size_t)(colon - p), mlen = len - hlen - 1;
+        if (hlen < 1 || hlen > 2 || mlen != 2) { printf("invalid offset\n"); return 1; }
         int h = 0, mi = 0;
-        if (sscanf(p, "%d:%d", &h, &mi) != 2 || h < 0 || h > 23 || mi < 0 || mi > 59) {
+        for (size_t i = 0; i < hlen; ++i) {
+            if (p[i] < '0' || p[i] > '9') { printf("invalid offset\n"); return 1; }
+            h = h * 10 + (p[i] - '0');
+        }
+        for (size_t i = 0; i < mlen; ++i) {
+            if (colon[1 + i] < '0' || colon[1 + i] > '9') { printf("invalid offset\n"); return 1; }
+            mi = mi * 10 + (colon[1 + i] - '0');
+        }
+        if (h > 23 || mi > 59) { printf("invalid offset\n"); return 1; }
+        minutes = h * 60 + mi;
+    } else if (len == 4) {
+        /* HHMM (4 digits) */
+        for (size_t i = 0; i < 4; ++i)
+            if (p[i] < '0' || p[i] > '9') { printf("invalid offset\n"); return 1; }
+        int h = (p[0] - '0') * 10 + (p[1] - '0');
+        int mi = (p[2] - '0') * 10 + (p[3] - '0');
+        if (h > 23 || mi > 59) { printf("invalid offset\n"); return 1; }
+        minutes = h * 60 + mi;
+    } else {
+        /* Bare minutes east (digits only; the sign was stripped above). */
+        char *end;
+        long v = strtol(p, &end, 10);
+        if (p[0] < '0' || p[0] > '9' || *end != '\0' || v < 0 || v > 840) {
             printf("invalid offset\n");
             return 1;
         }
-        minutes = h * 60 + mi;
-    } else {
-        /* HHMM (4 digits) or bare minutes */
-        size_t len = strlen(p);
-        if (len == 4 && p[0] >= '0' && p[0] <= '2') {
-            int h = (p[0] - '0') * 10 + (p[1] - '0');
-            int mi = (p[2] - '0') * 10 + (p[3] - '0');
-            if (h > 23 || mi > 59) {
-                printf("invalid offset\n");
-                return 1;
-            }
-            minutes = h * 60 + mi;
-        } else {
-            char *end;
-            long v = strtol(p, &end, 10);
-            if (*p == '\0' || *end != '\0' || v < -840 || v > 840) {
-                printf("invalid offset\n");
-                return 1;
-            }
-            minutes = (int)v;
-        }
+        minutes = (int)v;
     }
     if (!tz_rule_fixed(sign * minutes, &rule)) { printf("offset outside -14:00..+14:00\n"); return 1; }
     model_tz_set(&rule);
@@ -277,7 +274,7 @@ static void print_local(const char *label, int64_t unix_s)
 {
     tz_rule_t rule;
     model_tz_get(&rule, NULL);
-    time_t t = (time_t)(unix_s + (int64_t)tz_rule_offset_minutes(&rule, unix_s, NULL) * 60);
+    time_t t = (time_t)event_local_unix(&rule, unix_s);
     struct tm tm;
     gmtime_r(&t, &tm);
     printf("%s%04d-%02d-%02d %02d:%02d:%02d", label, tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday,
@@ -328,11 +325,8 @@ static int cmd_audio(int argc, char **argv)
     int args = argc - (loop ? 1 : 0);   /* trailing `loop` is a flag */
     if (!strcmp(op, "play") && args == 3) {
         const char *name = argv[2];
-        char relative[STORAGE_REL_MAX];
-        /* Accept a bare file name or the managed sounds/ path. */
-        snprintf(relative, sizeof relative, "%s%s", strncmp(name, "sounds/", 7) ? "sounds/" : "", name);
-        if (!audio_mgr_play(relative, loop)) { printf("cannot play %s\n", relative); return 1; }
-        printf("queued %s from the active volume%s\n", relative, loop ? " (loop, 10 min limit)" : "");
+        if (!audio_mgr_play(name, loop)) { printf("cannot play %s\n", name); return 1; }
+        printf("queued %s from the active volume%s\n", name, loop ? " (loop, 10 min limit)" : "");
         return 0;
     }
     if (!strcmp(op, "stop") && argc == 2) { audio_mgr_stop(); printf("stopped\n"); return 0; }
@@ -346,7 +340,8 @@ static int cmd_audio(int argc, char **argv)
         }
         audio_status_t st;
         audio_mgr_status(&st);
-        printf("volume: %d (%s)\n", st.volume, st.volume_override ? "CLI override" : "selected config");
+        printf("volume: %d (%s)\n", st.volume, st.volume_source == AUDIO_VOLUME_SOURCE_PLAYBACK ? "per-playback" :
+               st.volume_source == AUDIO_VOLUME_SOURCE_CLI ? "CLI override" : "selected config");
         return 0;
     }
     if (!strcmp(op, "status") && argc <= 2) {
@@ -363,7 +358,9 @@ static int cmd_audio(int argc, char **argv)
         }
         else printf("idle\n");
         printf("volume:  %d (%s)\nunderruns: %lu\n", st.volume,
-               st.volume_override ? "CLI override" : "selected config", (unsigned long)st.underruns);
+               st.volume_source == AUDIO_VOLUME_SOURCE_PLAYBACK ? "per-playback" :
+               st.volume_source == AUDIO_VOLUME_SOURCE_CLI ? "CLI override" : "selected config",
+               (unsigned long)st.underruns);
         if (st.last_error[0]) printf("last error: %s\n", st.last_error);
         return 0;
     }
@@ -458,8 +455,47 @@ static int cmd_config(int argc, char **argv)
     printf("selected: %s\n", st.found ? st.path : "none (defaults)");
     tz_rule_t effective;
     model_tz_get(&effective, NULL);
-    printf("config TZ: %s\neffective TZ: %s\nconfig NTP: %s\nconfig audio volume: %d\n",
-           st.tz.text, effective.text, st.ntp_server[0] ? st.ntp_server : "DHCP/fallback", st.audio_volume);
+    printf("config TZ: %s\neffective TZ: %s\nconfig NTP: %s\nconfig audio volume: %d\n"
+           "config face: %s\nconfig dashboard URL: %s\n",
+           st.tz.text, effective.text, st.ntp_server[0] ? st.ntp_server : "DHCP/fallback", st.audio_volume,
+           rlcd_face_name(st.face), st.dashboard_url[0] ? st.dashboard_url : "(none)");
+    return 0;
+}
+
+static int cmd_face(int argc, char **argv)
+{
+    if (argc > 2 || (argc == 2 && strcmp(argv[1], "clock") && strcmp(argv[1], "router") &&
+                     strcmp(argv[1], "reset"))) {
+        printf("usage: face [clock|router|reset]\n");
+        return 1;
+    }
+    if (argc == 2) {
+        if (!strcmp(argv[1], "reset")) model_face_set_default();
+        else {
+            rlcd_face_t face;
+            rlcd_face_parse(argv[1], &face);
+            model_face_set(face);
+        }
+    }
+    bool cli;
+    rlcd_face_t face = model_face_get(&cli);
+    printf("face: %s (%s)\n", rlcd_face_name(face), cli ? "CLI override" : "selected config");
+    return 0;
+}
+
+static int cmd_router(int argc, char **argv)
+{
+    if (argc > 2 || (argc == 2 && strcmp(argv[1], "status"))) {
+        printf("usage: router [status]\n");
+        return 1;
+    }
+    router_mgr_status_t st;
+    router_mgr_status(&st);
+    printf("url: %s\nconnected: %s\nsnapshot: %s\nage: %lu s\n",
+           st.configured ? st.url : "(not configured)", st.connected ? "yes" : "no",
+           st.has_snapshot ? "yes" : "no", (unsigned long)st.age_s);
+    if (st.host[0]) printf("host: %s\n", st.host);
+    if (st.error[0]) printf("error: %s\n", st.error);
     return 0;
 }
 
@@ -503,6 +539,12 @@ static void register_cmds(void)
         { .command = "tz", .help = "show/set local time zone: <POSIX rule> | <offset> | reset",
           .hint = "[<rule> | +HH:MM | -HH:MM | +HHMM | minutes] | reset",
           .func = cmd_tz },
+        { .command = "face", .help = "select the watch face: clock | router | reset",
+          .hint = "[clock|router|reset]",
+          .func = cmd_face },
+        { .command = "router", .help = "RouterDebian dashboard stream status",
+          .hint = "[status]",
+          .func = cmd_router },
         { .command = "leap", .help = "TAI-UTC table from time/leap-seconds.list: status | reload",
           .hint = "[status] | reload",
           .func = cmd_leap },
@@ -582,11 +624,7 @@ void cli_start(void)
             linenoiseHistoryAdd(line);
             int ret = 0;
             esp_err_t err = esp_console_run(line, &ret);
-            if (err == ESP_ERR_NOT_FOUND) {
-                printf("unrecognized command\n");
-            } else if (err == ESP_ERR_INVALID_ARG) {
-                /* no-op */
-            }
+            if (err == ESP_ERR_NOT_FOUND) printf("unrecognized command\n");
         }
         linenoiseFree(line);
     }

@@ -9,8 +9,8 @@ RTC power boundary live in [hardware notes](hardware_notes.md). Use the
 
 ## Current state
 
-The single 400×300 face and SDL3 host simulator are working. The firmware
-renders that face on the ST7305, acquires trusted time through Wi-Fi SNTP,
+The 400×300 clock and router faces and SDL3 host simulator are working. The firmware
+renders them on the ST7305, acquires trusted time through Wi-Fi SNTP,
 supports bounded PCF85063A boot holdover, and shows SHTC3, battery and Wi-Fi
 telemetry. Storage is available on SD and internal wear-levelled FAT; the
 English HTTP file manager and API manage versioned JSON config, secrets,
@@ -19,19 +19,20 @@ while mounted, otherwise flash. Config uses the newest valid version there.
 POSIX TZ rules, NTP-server and audio-volume keys are applied, and a verified
 `time/leap-seconds.list` supplies TAI−UTC. Scheduled [events](events.md) ring
 sounds by priority, feed the face's upcoming list, and are edited on the
-`/events` page. A [low-battery sleep](power.md) protects an exhausted cell.
+`/events` page. A [low-battery sleep](power.md) protects an exhausted cell. A second face
+streams a RouterDebian dashboard snapshot at 1 Hz ([router face](router_face.md)).
 
 ## Remaining work
 
 | Area | Next work | Status |
 | --- | --- | --- |
 | RTC power and drift | Verify backup operation across a true power loss and measure RTC drift before considering calibration. The current test board has no RTC backup battery available. | Deferred until hardware is available |
-| Visual assets | Replace stock u8g2 fonts/text placeholders with a small shared font/icon asset set if the current face needs it. | Planned |
+| Visual assets | All face text uses the shared Terminus 12/18/64 bitmap fonts in `common/fonts`; consider icon or other face assets only if needed. | Partial |
 | Validation and power | Add representative host↔target screenshot parity cases, injected sensor-failure coverage on hardware, and power measurements (including deep-sleep current). | Planned |
 
 ## Agreed design boundaries
 
-- Keep one fixed u8g2 face shared by host and target; SDL3 presents the host
+- Keep the u8g2 faces shared by host and target; SDL3 presents the host
   framebuffer. LVGL and a separate SDL text renderer are outside scope.
 - Keep lwIP SNTP rather than implementing full RFC 5905 NTP or xleave. The
   face updates at 1 Hz. Time is TRUSTED for 24 hours after a sync, then

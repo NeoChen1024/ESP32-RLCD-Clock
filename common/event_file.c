@@ -1,4 +1,5 @@
 #include "event_file.h"
+#include "civil_date.h"
 #include "cJSON.h"
 #include <stdarg.h>
 #include <stdio.h>
@@ -15,8 +16,6 @@ static bool fail(char err[EVENT_ERROR_MAX], const char *format, ...)
     }
     return false;
 }
-
-static int64_t floor_div(int64_t a, int64_t b) { return a / b - (a % b != 0 && (a < 0) != (b < 0)); }
 
 /* Rule and pattern fields accept a string or a whole number. */
 static bool field_text(const cJSON *item, const char *name, char buf[32], const char **text,
@@ -61,16 +60,6 @@ static int digits(const char *s, int n)
     return v;
 }
 
-static int64_t days_from_civil(int64_t y, unsigned m, unsigned d)
-{
-    y -= m <= 2;
-    int64_t era = (y >= 0 ? y : y - 399) / 400;
-    unsigned yoe = (unsigned)(y - era * 400);
-    unsigned doy = (153 * (m > 2 ? m - 3 : m + 9) + 2) / 5 + d - 1;
-    unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    return era * 146097 + (int64_t)doe - 719468;
-}
-
 /* "YYYY-MM-DDTHH:MM:SS" local time. */
 static bool parse_due(const char *s, int64_t *local)
 {
@@ -78,10 +67,8 @@ static bool parse_due(const char *s, int64_t *local)
     int y = digits(s, 4), mo = digits(s + 5, 2), d = digits(s + 8, 2);
     int h = digits(s + 11, 2), mi = digits(s + 14, 2), se = digits(s + 17, 2);
     if (y < 1970 || mo < 1 || mo > 12 || d < 1 || h < 0 || h > 23 || mi < 0 || mi > 59 || se < 0 || se > 59) return false;
-    static const uint8_t length[] = {31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
-    bool leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
-    if (d > length[mo - 1] || (mo == 2 && d == 29 && !leap)) return false;
-    *local = days_from_civil(y, (unsigned)mo, (unsigned)d) * 86400 + h * 3600 + mi * 60 + se;
+    if (d > civil_month_length(y, mo)) return false;
+    *local = civil_days_from_civil(y, mo, d) * 86400 + h * 3600 + mi * 60 + se;
     return true;
 }
 
@@ -216,12 +203,19 @@ bool event_file_load(const char *path, event_t *out, char err[EVENT_ERROR_MAX])
     return ok;
 }
 
-/* ---- upcoming list ---- */
-
-static int64_t local_of(const tz_rule_t *tz, int64_t unix_s)
+int64_t event_local_unix(const tz_rule_t *tz, int64_t unix_s)
 {
     return unix_s + (int64_t)tz_rule_offset_minutes(tz, unix_s, NULL) * 60;
 }
+
+bool event_once_expired(const event_t *e, int64_t local_now)
+{
+    if (!e->once || !e->has_due) return false;
+    if (event_times_all_day(&e->times)) return civil_floor_div(local_now, 86400) > civil_floor_div(e->due_local, 86400);
+    return local_now > e->due_local;
+}
+
+/* ---- upcoming list ---- */
 
 static bool before(const face_event_t *a, const face_event_t *b)
 {
@@ -233,7 +227,7 @@ static bool before(const face_event_t *a, const face_event_t *b)
 int event_upcoming(const event_t *events, int count, const tz_rule_t *tz, int64_t now_unix,
                    face_event_t *out, int max)
 {
-    int64_t today = floor_div(local_of(tz, now_unix), 86400);
+    int64_t today = civil_floor_div(event_local_unix(tz, now_unix), 86400);
     int filled = 0;
     for (int i = 0; i < count && max > 0; ++i) {
         const event_t *e = &events[i];
@@ -249,9 +243,9 @@ int event_upcoming(const event_t *events, int count, const tz_rule_t *tz, int64_
             int64_t start;
             if (!event_next_unix(&e->rule, &e->times, tz, now_unix - (e->duration_s ? e->duration_s : 1), &start))
                 continue;
-            int64_t local = local_of(tz, start);
+            int64_t local = event_local_unix(tz, start);
             item.now = start <= now_unix && e->duration_s;
-            item.local_day = floor_div(local, 86400);
+            item.local_day = civil_floor_div(local, 86400);
             item.local_tod = (int32_t)(local - item.local_day * 86400);
         }
         if (!item.now && item.local_day >= today + EVENT_DAYS_AHEAD) continue;

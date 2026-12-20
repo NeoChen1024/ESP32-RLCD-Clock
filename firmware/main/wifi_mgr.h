@@ -48,9 +48,8 @@ typedef struct {
 bool wifi_mgr_start(void);
 
 /* MANUAL mode. Returns true when accepted, not when connected. Retries with
- * capped backoff until disconnect, reset or a replacement request.
- * timeout_s is a legacy, ignored argument. */
-bool wifi_mgr_connect(const char *ssid, const char *password, int timeout_s);
+ * capped backoff until disconnect, reset or a replacement request. */
+bool wifi_mgr_connect(const char *ssid, const char *password);
 
 /* OFF mode: disconnect and stop Wi-Fi. */
 void wifi_mgr_disconnect(void);
@@ -58,9 +57,10 @@ void wifi_mgr_disconnect(void);
 /* Return to AUTO mode and scan for known networks. */
 void wifi_mgr_reset(void);
 
-/* Replace the known-network list (count 0 clears it). In AUTO mode an
- * established connection survives only if its SSID and password are still
- * listed; otherwise the manager rescans. Other modes just store the list. */
+/* Replace the known-network list (count 0 clears it; entries come from the
+ * validated secrets/wifi.json schema). In AUTO mode an established connection
+ * survives only if its SSID and password are still listed; otherwise the
+ * manager rescans. Other modes just store the list. */
 bool wifi_mgr_set_known(const wifi_mgr_network_t *networks, unsigned count);
 
 /* Force a link drop and let the normal retry/scan policy reconnect. */
@@ -68,5 +68,7 @@ void wifi_mgr_reconnect(void);
 
 /* Snapshot of current status. */
 wifi_mgr_status_t wifi_mgr_status(void);
+const char *wifi_mgr_state_name(wifi_mgr_state_t state);
+const char *wifi_mgr_mode_name(wifi_mgr_mode_t mode);
 
 #endif

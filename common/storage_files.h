@@ -7,6 +7,7 @@
 #define STORAGE_JSON_MAX (16U * 1024U)
 #define STORAGE_WAV_MAX (64U * 1024U * 1024U)
 #define STORAGE_PATH_MAX 192
+#define STORAGE_ROOT_MAX 24
 #define STORAGE_LEAP_FILE "time/leap-seconds.list"
 #define STORAGE_WIFI_SECRETS "secrets/wifi.json"
 /* Canonical managed files: config/<sortable-name>.json, events/<name>.json,
@@ -31,9 +32,9 @@ int storage_config_select(const char *root, storage_config_accept_fn accept,
 
 /* Visit config versions that sort strictly before keep (the version this
  * volume selects); newer, necessarily invalid versions are never visited.
- * With remove, each visited file is unlinked after its visit. Return the
- * number visited, or -1 on a scan or unlink error (earlier removals stay).
- * Caller owns the volume lock. */
+ * visit is required. With remove, each visited file is unlinked after its
+ * visit. Return the number visited, or -1 on a scan or unlink error (earlier
+ * removals stay). Caller owns the volume lock. */
 int storage_config_cleanup(const char *root, const char *keep, bool remove,
                            void (*visit)(const char *relative, void *context), void *context);
 

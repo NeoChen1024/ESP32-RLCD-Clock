@@ -10,10 +10,7 @@
  * BMP via the shared frame_export module (same bytes as the host simulator).
  */
 
-/* Render a fresh frame and write P4 PBM to `out`. */
-bool snapshot_write_pbm(FILE *out);
-
-/* Render a fresh frame and write 1-bit BMP to `out`. */
-bool snapshot_write_bmp(FILE *out);
+/* Render a fresh frame and write P4 PBM (bmp=false) or 1-bit BMP to `out`. */
+bool snapshot_write(FILE *out, bool bmp);
 
 #endif

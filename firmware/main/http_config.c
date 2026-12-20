@@ -15,15 +15,18 @@ extern const unsigned char config_html_end[] asm("_binary_config_html_end");
 
 esp_err_t http_config_page(httpd_req_t *req)
 {
-    httpd_resp_set_type(req, "text/html; charset=utf-8");
-    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
-    return httpd_resp_send(req, (const char *)config_html_start, config_html_end - config_html_start - 1);
+    return http_files_send_page(req, config_html_start, config_html_end, "text/html; charset=utf-8");
 }
 
+static char s_body_error[64];   /* file worker is single-threaded */
 /* Small or file-sized request body; caller frees. */
-static char *read_body(httpd_req_t *req, size_t max, const char **error)
+static char *read_body(httpd_req_t *req, size_t max, const char *limit, const char **error)
 {
-    if (!req->content_len || req->content_len > max) { *error = "body must be 1 byte to 16 KiB"; return NULL; }
+    if (!req->content_len || req->content_len > max) {
+        snprintf(s_body_error, sizeof s_body_error, "body must be 1 byte to %s", limit);
+        *error = s_body_error;
+        return NULL;
+    }
     char *body = malloc(req->content_len + 1);
     if (!body) { *error = "out of memory"; return NULL; }
     size_t got = 0;
@@ -47,7 +50,7 @@ static void add_offset(cJSON *j, const char *key, int32_t east_s)
 static esp_err_t preview(httpd_req_t *req)
 {
     const char *error;
-    char *body = read_body(req, STORAGE_JSON_MAX, &error);
+    char *body = read_body(req, STORAGE_JSON_MAX, "16 KiB", &error);
     if (!body) return http_files_error(req, "400 Bad Request", error);
     static config_selection_t parsed;   /* the file worker is single-threaded */
     char err[CONFIG_ERROR_MAX];
@@ -79,6 +82,9 @@ static esp_err_t preview(httpd_req_t *req)
     else cJSON_AddNullToObject(j, "ntp_server");
     cJSON_AddNumberToObject(j, "audio_volume", parsed.audio_volume);
     cJSON_AddNumberToObject(j, "battery_divider", parsed.battery_divider);
+    cJSON_AddStringToObject(j, "face", rlcd_face_name(parsed.face));
+    if (parsed.dashboard_url[0]) cJSON_AddStringToObject(j, "dashboard_url", parsed.dashboard_url);
+    else cJSON_AddNullToObject(j, "dashboard_url");
     int raw, mv;
     if (sensors_read_batt_raw(&raw, &mv))
         cJSON_AddNumberToObject(j, "battery_v", (double)(int)(parsed.battery_divider * mv + 0.5) / 1000.0);
@@ -88,14 +94,16 @@ static esp_err_t preview(httpd_req_t *req)
 static esp_err_t battery(httpd_req_t *req)
 {
     const char *error;
-    char *body = read_body(req, 128, &error);
+    char *body = read_body(req, 128, "128 bytes", &error);
     if (!body) return http_files_error(req, "400 Bad Request", error);
-    cJSON *in = cJSON_Parse(body);
+    cJSON *in = cJSON_ParseWithLength(body, req->content_len);
     free(body);
-    cJSON *volts = cJSON_GetObjectItemCaseSensitive(in, "volts");
-    double measured = cJSON_IsNumber(volts) ? volts->valuedouble : 0;
+    cJSON *volts = cJSON_IsObject(in) ? cJSON_GetObjectItemCaseSensitive(in, "volts") : NULL;
+    bool has_volts = cJSON_IsNumber(volts);
+    double measured = has_volts ? volts->valuedouble : 0;
     cJSON_Delete(in);
-    if (measured < 2.5 || measured > 4.5) return http_files_error(req, "400 Bad Request", "send {\"volts\": 2.5-4.5}");
+    if (!has_volts || measured < POWER_MEASURE_MIN || measured > POWER_MEASURE_MAX)
+        return http_files_error(req, "400 Bad Request", "send {\"volts\": 2.5-4.5}");
     power_calibration_t c;
     if (!power_mgr_calibrate((float)measured, &c)) return http_files_error(req, "503 Service Unavailable", "battery ADC unavailable");
     cJSON *j = cJSON_CreateObject();

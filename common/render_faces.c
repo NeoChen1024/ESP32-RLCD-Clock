@@ -1,7 +1,8 @@
 #include "render_faces.h"
+#include "civil_date.h"
 #include "display_geometry.h"
 #include "time_model.h"
-#include "u8g2.h"
+#include "ui_fonts.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -9,17 +10,17 @@
 /*
  * Single face. All time-scale telemetry on one 400x300 page.
  *
- * Fonts (built into u8g2):
- *   big time     : u8g2_font_inr42_mr   (42px, has ':' digits symbols)
- *   scale values : u8g2_font_VCR_OSD_mf (12x17 retro terminal)
- *   labels/mono  : u8g2_font_7x13_tr
- *   top/bottom   : u8g2_font_7x13_tr (11px, readable on 4.2" @119dpi)
+ * Fonts (shared Terminus bitmap fonts in common/fonts):
+ *   big time     : 2x-scaled Terminus 32 bold (32x64 cell)
+ *   scale values : Terminus 18 (10x18)
+ *   labels/mono  : Terminus 12 (6x12)
+ *   top/bottom   : Terminus 12
  */
 
-#define FONT_BIG     u8g2_font_inr42_mr
-#define FONT_SCALE   u8g2_font_VCR_OSD_mf
-#define FONT_MONO    u8g2_font_7x13_tr
-#define FONT_SMALL   u8g2_font_7x13_tr
+#define FONT_BIG UI_FONT_LARGE
+#define FONT_SCALE UI_FONT_MEDIUM
+#define FONT_MONO UI_FONT_SMALL
+#define FONT_SMALL UI_FONT_SMALL
 
 #define LABEL_X  8
 #define VALUE_X  78
@@ -32,16 +33,12 @@
 
 static const char *sync_label(sync_state_t s)
 {
-    switch (s) {
-    case SYNC_BOOT_UNS:  return "BOOT UNS";
-    case SYNC_SYNCING:   return "SYNC...";
-    case SYNC_NTP_OK:    return "NTP OK";
-    case SYNC_HOLDOVER:  return "HOLDOVER";
-    case SYNC_RTC_HOLD:  return "RTC HOLD";
-    case SYNC_WIFI_LOST: return "WIFI LOST";
-    case SYNC_TIME_UNSAFE: return "TIME UNS";
-    }
-    return "????????";
+    static const char *const labels[] = {
+        "BOOT UNS", "SYNC...", "NTP OK", "HOLDOVER",
+        "WIFI LOST", "RTC HOLD", "TIME UNS",
+    };
+    _Static_assert(sizeof labels / sizeof labels[0] == SYNC_TIME_UNSAFE + 1, "update sync_label");
+    return labels[s];
 }
 
 static void draw_str_right(u8g2_t *g, int x_right, int y, const char *s)
@@ -59,19 +56,17 @@ static void draw_str_center(u8g2_t *g, int y, const char *s)
 
 static void fmt_local_date(const clock_model_t *m, int tz, char *out, size_t n)
 {
-    int y, mo, d, wd, h, mi, s;
-    civil_fields(m, tz, &y, &mo, &d, &wd, &h, &mi, &s);
-    const char *wdn[] = {"MON","TUE","WED","THU","FRI","SAT","SUN"};
-    snprintf(out, n, "%04d-%02d-%02d %s", y, mo, d, wdn[wd]);
-    (void)h; (void)mi; (void)s;
+    static const char *const wdn[] = {"MON","TUE","WED","THU","FRI","SAT","SUN"};
+    civil_time_t c;
+    civil_fields(m, tz, &c);
+    snprintf(out, n, "%04d-%02d-%02d %s", c.year, c.month, c.day, wdn[c.weekday]);
 }
 
 static void fmt_hms(const clock_model_t *m, int tz, char *out, size_t n)
 {
-    int y, mo, d, wd, h, mi, s;
-    civil_fields(m, tz, &y, &mo, &d, &wd, &h, &mi, &s);
-    snprintf(out, n, "%02d:%02d:%02d", h, mi, s);
-    (void)y; (void)mo; (void)d; (void)wd;
+    civil_time_t c;
+    civil_fields(m, tz, &c);
+    snprintf(out, n, "%02d:%02d:%02d", c.hour, c.minute, c.second);
 }
 
 static void fmt_tz_str(int tz, char *out, size_t n)
@@ -83,10 +78,9 @@ static void fmt_tz_str(int tz, char *out, size_t n)
 
 static void fmt_utc_hms(const clock_model_t *m, char *out, size_t n)
 {
-    int y, mo, d, wd, h, mi, s;
-    civil_fields(m, 0, &y, &mo, &d, &wd, &h, &mi, &s);
-    snprintf(out, n, "%02d:%02d:%02dZ", h, mi, s);
-    (void)y; (void)mo; (void)d; (void)wd;
+    civil_time_t c;
+    civil_fields(m, 0, &c);
+    snprintf(out, n, "%02d:%02d:%02dZ", c.hour, c.minute, c.second);
 }
 
 static void fmt_mjd_tai(const clock_model_t *m, char *out, size_t n)
@@ -120,27 +114,19 @@ static void draw_label_value(u8g2_t *g, int y, const char *label, const char *va
     u8g2_DrawStr(g, VALUE_X, y, value);
 }
 
-static void draw_scale_placeholder(u8g2_t *g, int y, const char *label, const char *dash)
-{
-    u8g2_SetFont(g, FONT_MONO);
-    u8g2_DrawStr(g, LABEL_X, y, label);
-    u8g2_SetFont(g, FONT_SCALE);
-    u8g2_DrawStr(g, VALUE_X, y, dash);
-}
-
 /* Up to three lines: "TODAY  18:00    Dinner", "SAT    ALL DAY  Market",
  * "NOW    07:30    Alarm". Titles are cut to the panel width. */
 static void draw_events(u8g2_t *g, const clock_model_t *m)
 {
     static const char *const weekdays[] = {"MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"};
     int64_t local_s = m->unix_ms / 1000 + (int64_t)m->tz_offset_min * 60;
-    int64_t today = local_s / 86400 - (local_s % 86400 < 0);
+    int64_t today = civil_floor_div(local_s, 86400);
     u8g2_SetFont(g, FONT_MONO);
-    for (int i = 0; i < m->event_count && i < FACE_EVENTS_MAX; ++i) {
+    for (int i = 0; i < m->event_count; ++i) {
         const face_event_t *e = &m->events[i];
         int y = EVENTS_Y + i * EVENTS_PITCH;
         const char *day = e->now ? "NOW" : e->local_day == today ? "TODAY"
-                        : weekdays[((e->local_day + 3) % 7 + 7) % 7];
+                        : weekdays[civil_weekday(e->local_day)];
         char when[32];
         int32_t t = e->local_tod;
         if (e->all_day) snprintf(when, sizeof when, "ALL DAY");
@@ -156,16 +142,13 @@ static void draw_events(u8g2_t *g, const clock_model_t *m)
     }
 }
 
-/* ====================================================================== */
-/* Single face                                                            */
-/* ====================================================================== */
-
-static void render_face_single(u8g2_t *g, const clock_model_t *m)
+void render_face(u8g2_t *g, const clock_model_t *m)
 {
+    u8g2_ClearBuffer(g);
     int tz = m->tz_offset_min;
     char buf[80];
 
-    /* ---- Top bar (7x13, baseline y=16) ---- */
+    /* ---- Top bar (Terminus 12, baseline y=16) ---- */
     u8g2_SetFont(g, FONT_SMALL);
     if (m->time_valid) fmt_local_date(m, tz, buf, sizeof buf);
     else snprintf(buf, sizeof buf, "TIME UNSYNC");
@@ -179,11 +162,15 @@ static void render_face_single(u8g2_t *g, const clock_model_t *m)
     u8g2_SetFont(g, FONT_BIG);
     if (m->time_valid) fmt_hms(m, tz, buf, sizeof buf);
     else snprintf(buf, sizeof buf, "--:--:--");
-    int tw = u8g2_GetStrWidth(g, buf);
+    /* HH:MM:SS always occupies eight mono cells. u8g2's balanced string
+     * width includes the side bearings of the first and last glyph, and
+     * Terminus '1' has different bearings from other digits; measuring a
+     * fixed template keeps the centering x position stable every second. */
+    int tw = u8g2_GetStrWidth(g, "00:00:00");
     u8g2_DrawStr(g, (DISP_W - tw) / 2, 70, buf);
 
-    /* tz offset + UTC time under the big time (inr42 has a 21px descender,
-     * so the big time reaches ~y91; place this line below it) */
+    /* tz offset + UTC time under the big time (the 2x Terminus descends a
+     * few pixels below baseline 70; place this line below it) */
     u8g2_SetFont(g, FONT_MONO);
     char tzbuf[16]; fmt_tz_str(tz, tzbuf, sizeof tzbuf);
     char utcbuf[16];
@@ -216,7 +203,7 @@ static void render_face_single(u8g2_t *g, const clock_model_t *m)
         char mjdbuf[24]; fmt_mjd_tai(m, mjdbuf, sizeof mjdbuf);
         draw_label_value(g, y, leap_expired ? "MJDTAI*" : "MJDTAI", mjdbuf);
     } else {
-        draw_scale_placeholder(g, y, "MJDTAI", "--------.-------");
+        draw_label_value(g, y, "MJDTAI", "--------.-------");
     }
 
     /* GPS week / TOW */
@@ -225,13 +212,13 @@ static void render_face_single(u8g2_t *g, const clock_model_t *m)
         char gpsbuf[24]; fmt_gps(m, gpsbuf, sizeof gpsbuf);
         draw_label_value(g, y, leap_expired ? "GPS*" : "GPS", gpsbuf);
     } else {
-        draw_scale_placeholder(g, y, "GPS", "W---- TOW------");
+        draw_label_value(g, y, "GPS", "W---- TOW------");
     }
 
     /* ---- Upcoming events (band between GPS and telemetry) ---- */
     if (m->time_valid) draw_events(g, m);
 
-    /* ---- Telemetry (bottom, 7x13 at 15px line pitch) ---- */
+    /* ---- Telemetry (bottom, Terminus 12 at 15px line pitch) ---- */
     u8g2_DrawHLine(g, 8, 266, DISP_W - 16);
     u8g2_SetFont(g, FONT_SMALL);
     char temp[16], humidity[16], battery[16];
@@ -255,12 +242,6 @@ static void render_face_single(u8g2_t *g, const clock_model_t *m)
     /* Leap table status only when it needs attention. */
     if (leap_expired) draw_str_right(g, RIGHT_X, 297, "LEAP EXP");
     else if (m->leap == LEAP_BUILTIN) draw_str_right(g, RIGHT_X, 297, "leap bi");
-}
-
-void render_face(u8g2_t *g, const clock_model_t *m)
-{
-    u8g2_ClearBuffer(g);
-    render_face_single(g, m);
 }
 
 void render_low_battery(u8g2_t *g, float volts, int check_minutes, const char *since)

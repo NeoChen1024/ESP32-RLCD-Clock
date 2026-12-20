@@ -20,7 +20,7 @@ int main(void)
     assert(sntp_mgr_status().rtc_seeded && sntp_mgr_status().time_trusted);
     assert(!sntp_mgr_status().synced && !sntp_mgr_status().fresh);
     assert(!sntp_mgr_seed_rtc(0));
-    assert(wifi_mgr_connect("test-ap", "test-only", 0));
+    assert(wifi_mgr_connect("test-ap", "test-only"));
     fake_drain();
     assert(fake_connect_calls == 1);
     fake_dhcp(0xc0000201);
@@ -98,7 +98,7 @@ int main(void)
 
     /* A drop AFTER initial success must reconnect without a new CLI command. */
     unsigned attempts = fake_connect_calls;
-    fake_event(WIFI_EVENT, WIFI_EVENT_STA_DISCONNECTED, NULL);
+    fake_sta_disconnected();
     assert(!fake_sntp_running);
     assert(sntp_mgr_status().time_trusted);
     fake_advance(1000000);
@@ -122,9 +122,9 @@ int main(void)
     fake_advance(60000000); fake_wifi_tick();
     assert(fake_connect_calls == attempts);
     assert(wifi_mgr_status().state == WIFI_MGR_DISCONNECTED);
-    assert(wifi_mgr_connect("first", "", 0)); fake_drain();
-    assert(wifi_mgr_connect("second", "", 0));
-    assert(wifi_mgr_connect("latest", "", 0)); fake_drain();
+    assert(wifi_mgr_connect("first", "")); fake_drain();
+    assert(wifi_mgr_connect("second", ""));
+    assert(wifi_mgr_connect("latest", "")); fake_drain();
     assert(!strcmp(wifi_mgr_status().ssid, "latest"));
     got_ip();
     assert(wifi_mgr_status().state == WIFI_MGR_CONNECTED);
@@ -132,7 +132,7 @@ int main(void)
     /* Repeated failures outlive the previous five-attempt budget. */
     for (int i = 0; i < 10; ++i) {
         attempts = fake_connect_calls;
-        fake_event(WIFI_EVENT, WIFI_EVENT_STA_DISCONNECTED, NULL);
+        fake_sta_disconnected();
         fake_advance(30000000); fake_wifi_tick();
         assert(fake_connect_calls == attempts + 1);
     }
@@ -159,7 +159,7 @@ int main(void)
     assert(!strcmp((char *)fake_wifi_config.sta.ssid, "lab"));
     assert(fake_wifi_config.sta.threshold.authmode == WIFI_AUTH_OPEN);
     attempts = fake_connect_calls;
-    fake_event(WIFI_EVENT, WIFI_EVENT_STA_DISCONNECTED, NULL); /* lab fails */
+    fake_sta_disconnected(); /* lab fails */
     assert(fake_connect_calls == attempts + 1);
     assert(!strcmp((char *)fake_wifi_config.sta.ssid, "cafe"));
     assert(!strcmp((char *)fake_wifi_config.sta.password, "password3"));
@@ -177,7 +177,7 @@ int main(void)
 
     /* A drop after success rescans on the next tick. */
     scans = fake_scan_calls;
-    fake_event(WIFI_EVENT, WIFI_EVENT_STA_DISCONNECTED, NULL);
+    fake_sta_disconnected();
     fake_wifi_tick();
     assert(fake_scan_calls == scans + 1 && !strcmp(wifi_mgr_status().ssid, "lab"));
     got_ip();
@@ -187,7 +187,7 @@ int main(void)
     const int8_t none_rssi[] = {-40};
     fake_scan_results(1, none, none_rssi);
     scans = fake_scan_calls;
-    fake_event(WIFI_EVENT, WIFI_EVENT_STA_DISCONNECTED, NULL);
+    fake_sta_disconnected();
     fake_wifi_tick();
     assert(fake_scan_calls == scans + 1);
     assert(wifi_mgr_status().state == WIFI_MGR_CONNECTING && !wifi_mgr_status().ssid[0]);
@@ -207,7 +207,7 @@ int main(void)
     got_ip();
 
     /* MANUAL outranks known networks until reset. */
-    assert(wifi_mgr_connect("manual", "", 0)); fake_drain();
+    assert(wifi_mgr_connect("manual", "")); fake_drain();
     got_ip();
     assert(wifi_mgr_status().mode == WIFI_MGR_MODE_MANUAL && !strcmp(wifi_mgr_status().ssid, "manual"));
     assert(wifi_mgr_set_known(known, 2)); fake_drain();

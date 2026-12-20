@@ -70,8 +70,16 @@ static uint32_t s_requested_owner;
  * wins over config. */
 static void update_volume_locked(void)
 {
-    s_status.volume_override = s_cli_volume >= 0;
-    s_status.volume = s_play_volume >= 0 ? s_play_volume : s_cli_volume >= 0 ? s_cli_volume : s_config_volume;
+    if (s_play_volume >= 0) {
+        s_status.volume = s_play_volume;
+        s_status.volume_source = AUDIO_VOLUME_SOURCE_PLAYBACK;
+    } else if (s_cli_volume >= 0) {
+        s_status.volume = s_cli_volume;
+        s_status.volume_source = AUDIO_VOLUME_SOURCE_CLI;
+    } else {
+        s_status.volume = s_config_volume;
+        s_status.volume_source = AUDIO_VOLUME_SOURCE_CONFIG;
+    }
 }
 
 static void set_error(const char *text)
@@ -391,8 +399,13 @@ bool audio_mgr_play_as(const char *relative, bool loop, int volume, uint32_t own
     return enqueue(&c, 0);
 }
 
-bool audio_mgr_play(const char *relative, bool loop)
+bool audio_mgr_play(const char *name, bool loop)
 {
+    if (!name) return false;
+    char relative[STORAGE_REL_MAX];
+    int n = snprintf(relative, sizeof relative, "%s%s",
+                     strncmp(name, "sounds/", 7) ? "sounds/" : "", name);
+    if (n < 0 || (size_t)n >= sizeof relative) return false;
     return audio_mgr_play_as(relative, loop, -1, AUDIO_OWNER_USER);
 }
 

@@ -91,7 +91,7 @@ void sdl3_backend_setup_u8g2(u8g2_t *u8g2)
 
 bool sdl3_backend_init(int scale)
 {
-    g_scale = scale > 0 ? scale : 3;
+    g_scale = scale;
     if (!SDL_Init(SDL_INIT_VIDEO)) {
         fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
         return false;
@@ -130,34 +130,29 @@ bool sdl3_backend_init(int scale)
     return true;
 }
 
+/* Callers set up u8g2 (sdl3_backend_setup_u8g2) before presenting/exporting. */
 static const uint8_t *fb_ptr(void)
 {
-    return g_u8g2 ? (const uint8_t *)u8g2_GetBufferPtr(g_u8g2) : NULL;
+    return (const uint8_t *)u8g2_GetBufferPtr(g_u8g2);
 }
 
-/* u8g2 vertical_top_lsb layout: byte at (y/8)*W + x, bit0 = top pixel of 8. */
-static int fb_pixel(const uint8_t *buf, int x, int y)
+/* Reflective monochrome: set pixel = ink (black), clear = paper (white). */
+static void fill_xrgb(uint32_t *pixels, int stride_px, const uint8_t *buf)
 {
-    return (buf[(y / 8) * DISP_W + x] >> (y & 7)) & 1;
+    const uint32_t ink   = 0xFF000000;  /* black, opaque */
+    const uint32_t paper = 0xFFFFFFFF;  /* white */
+    for (int y = 0; y < DISP_H; y++)
+        for (int x = 0; x < DISP_W; x++)
+            pixels[y * stride_px + x] = frame_export_pixel(buf, DISP_W, x, y) ? ink : paper;
 }
 
 void sdl3_present(void)
 {
     if (!g_tex) return;
-    const uint8_t *buf = fb_ptr();
-    if (!buf) return;
     uint32_t *pixels;
     int pitch;
     if (!SDL_LockTexture(g_tex, NULL, (void **)&pixels, &pitch)) return;
-    int pitch_px = pitch / 4;
-    /* Reflective monochrome: set pixel = ink (black), clear = paper (white). */
-    const uint32_t ink   = 0xFF000000;  /* black, opaque */
-    const uint32_t paper = 0xFFFFFFFF;  /* white */
-    for (int y = 0; y < DISP_H; y++) {
-        for (int x = 0; x < DISP_W; x++) {
-            pixels[y * pitch_px + x] = fb_pixel(buf, x, y) ? ink : paper;
-        }
-    }
+    fill_xrgb(pixels, pitch / 4, fb_ptr());
     SDL_UnlockTexture(g_tex);
 
     /* Render into a centered, aspect-preserving 4:3 destination rectangle.
@@ -201,31 +196,19 @@ void sdl3_backend_shutdown(void)
 /* PBM export                                                              */
 /* ---------------------------------------------------------------------- */
 
-bool sdl3_backend_save_pbm(const char *path)
+static bool save_export(const char *path, bool (*export)(FILE *, const uint8_t *, int, int))
 {
-    const uint8_t *buf = fb_ptr();
-    if (!buf) { fprintf(stderr, "no framebuffer\n"); return false; }
     FILE *f = fopen(path, "wb");
     if (!f) { perror(path); return false; }
-    bool ok = frame_export_pbm(f, buf, DISP_W, DISP_H);
+    bool ok = export(f, fb_ptr(), DISP_W, DISP_H);
     if (fclose(f) != 0) ok = false;
     if (!ok) fprintf(stderr, "failed writing %s\n", path);
     else     printf("saved %s (%dx%d)\n", path, DISP_W, DISP_H);
     return ok;
 }
 
-bool sdl3_backend_save_bmp(const char *path)
-{
-    const uint8_t *buf = fb_ptr();
-    if (!buf) { fprintf(stderr, "no framebuffer\n"); return false; }
-    FILE *f = fopen(path, "wb");
-    if (!f) { perror(path); return false; }
-    bool ok = frame_export_bmp(f, buf, DISP_W, DISP_H);
-    if (fclose(f) != 0) ok = false;
-    if (!ok) fprintf(stderr, "failed writing %s\n", path);
-    else     printf("saved %s (%dx%d)\n", path, DISP_W, DISP_H);
-    return ok;
-}
+bool sdl3_backend_save_pbm(const char *path) { return save_export(path, frame_export_pbm); }
+bool sdl3_backend_save_bmp(const char *path) { return save_export(path, frame_export_bmp); }
 
 /* ---------------------------------------------------------------------- */
 /* PNG export (uses SDL_SavePNG, no extra dependency)                      */
@@ -233,21 +216,12 @@ bool sdl3_backend_save_bmp(const char *path)
 
 bool sdl3_backend_save_png(const char *path)
 {
-    const uint8_t *buf = fb_ptr();
-    if (!buf) { fprintf(stderr, "no framebuffer\n"); return false; }
-
     /* Build an XRGB8888 surface from the 1-bit framebuffer so a vision-capable
      * model / human can read the rendered output directly. */
     const int pitch = DISP_W * 4;
     uint32_t *px = (uint32_t *)malloc((size_t)DISP_W * DISP_H * 4);
     if (!px) { fprintf(stderr, "png: out of memory\n"); return false; }
-    const uint32_t ink   = 0xFF000000;  /* black, opaque */
-    const uint32_t paper = 0xFFFFFFFF;  /* white */
-    for (int y = 0; y < DISP_H; y++) {
-        for (int x = 0; x < DISP_W; x++) {
-            px[y * DISP_W + x] = fb_pixel(buf, x, y) ? ink : paper;
-        }
-    }
+    fill_xrgb(px, DISP_W, fb_ptr());
     SDL_Surface *surf = SDL_CreateSurfaceFrom(DISP_W, DISP_H,
                                               SDL_PIXELFORMAT_XRGB8888, px, pitch);
     if (!surf) {

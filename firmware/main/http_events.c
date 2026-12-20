@@ -1,5 +1,6 @@
 #include "http_events.h"
 #include "http_files.h"
+#include "civil_date.h"
 #include "events_mgr.h"
 #include "event_file.h"
 #include "model.h"
@@ -17,16 +18,7 @@ extern const unsigned char events_html_end[] asm("_binary_events_html_end");
 
 esp_err_t http_events_page(httpd_req_t *req)
 {
-    httpd_resp_set_type(req, "text/html; charset=utf-8");
-    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
-    return httpd_resp_send(req, (const char *)events_html_start, events_html_end - events_html_start - 1);
-}
-
-static int64_t floor_div(int64_t a, int64_t b) { return a / b - (a % b != 0 && (a < 0) != (b < 0)); }
-
-static int64_t to_local(const tz_rule_t *tz, int64_t unix_s)
-{
-    return unix_s + (int64_t)tz_rule_offset_minutes(tz, unix_s, NULL) * 60;
+    return http_files_send_page(req, events_html_start, events_html_end, "text/html; charset=utf-8");
 }
 
 /* "2026-10-05 Mon 08:00:00", or without the time for all-day entries. */
@@ -67,23 +59,15 @@ static void add_event(cJSON *j, const event_t *e)
     if (e->has_due) add_local(j, "due", e->due_local, !all_day);
 }
 
-/* A once event past its due time is disarmed by the scheduler (events_mgr). */
-static bool expired(const event_t *e, int64_t local_now)
-{
-    if (!e->once || !e->has_due) return false;
-    if (event_times_all_day(&e->times)) return floor_div(local_now, 86400) > floor_div(e->due_local, 86400);
-    return local_now > e->due_local;
-}
-
 /* Up to max next occurrences after now: firing instants, or matching days
  * for an all-day event. Ignores armed, so a disarmed file can be previewed. */
 static void add_next(cJSON *array, const event_t *e, const tz_rule_t *tz, int64_t now, int max)
 {
-    int64_t local_now = to_local(tz, now);
-    if (expired(e, local_now)) return;
+    int64_t local_now = event_local_unix(tz, now);
+    if (event_once_expired(e, local_now)) return;
     if (e->once && max > 1) max = 1;
     if (event_times_all_day(&e->times)) {
-        int64_t day = floor_div(local_now, 86400);
+        int64_t day = civil_floor_div(local_now, 86400);
         for (int i = 0; i < max && event_next_day(&e->rule, day, &day); ++i, ++day) {
             cJSON *item = cJSON_CreateObject();
             cJSON_AddNumberToObject(item, "unix", (double)tz_rule_local_to_unix(tz, day * 86400, NULL));
@@ -97,7 +81,7 @@ static void add_next(cJSON *array, const event_t *e, const tz_rule_t *tz, int64_
         int64_t at;
         if (!event_next_unix(&e->rule, &e->times, tz, after, &at)) break;
         tz_local_kind_t kind;
-        int64_t local = to_local(tz, at);
+        int64_t local = event_local_unix(tz, at);
         cJSON *item = cJSON_CreateObject();
         cJSON_AddNumberToObject(item, "unix", (double)at);
         add_local(item, "local", local, true);
@@ -139,7 +123,7 @@ static void add_clock(cJSON *j, const sntp_mgr_status_t *s, const tz_rule_t *tz)
 {
     cJSON_AddBoolToObject(j, "time_valid", s->time_valid);
     cJSON_AddNumberToObject(j, "now_unix", (double)s->unix_sec);
-    if (s->time_valid) add_local(j, "now_local", to_local(tz, s->unix_sec), true);
+    if (s->time_valid) add_local(j, "now_local", event_local_unix(tz, s->unix_sec), true);
     cJSON_AddStringToObject(j, "tz", tz->text);
 }
 
@@ -207,7 +191,7 @@ static esp_err_t preview(httpd_req_t *req)
     cJSON *j = cJSON_CreateObject();
     add_event(j, e);
     add_clock(j, &s, &tz);
-    cJSON_AddBoolToObject(j, "expired", s.time_valid && expired(e, to_local(&tz, s.unix_sec)));
+    cJSON_AddBoolToObject(j, "expired", s.time_valid && event_once_expired(e, event_local_unix(&tz, s.unix_sec)));
     cJSON *next = cJSON_AddArrayToObject(j, "next");
     if (s.time_valid) add_next(next, e, &tz, s.unix_sec, PREVIEW_MAX);
     free(e);

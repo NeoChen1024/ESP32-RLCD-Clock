@@ -136,7 +136,7 @@ static void shutdown_task(void *arg)
     audio_mgr_stop();
     for (int i = 0; i < 30 && audio_mgr_owner() != AUDIO_OWNER_NONE; ++i) vTaskDelay(pdMS_TO_TICKS(100));
     esp_wifi_stop();
-    if (!storage_mgr_shutdown(10000)) ESP_LOGW(TAG, "storage busy; sleeping without unmounting");
+    if (!storage_mgr_shutdown(10000)) ESP_LOGW(TAG, "storage not released cleanly; sleeping anyway");
     float volts;
     if (!read_battery(&volts)) volts = s_last_valid ? s_last_v : -1;
     display_show_low_battery(volts, check_minutes(), s_since);
@@ -196,7 +196,7 @@ static int calibrate(const char *text, FILE *out)
 {
     char *end;
     float measured = strtof(text, &end);
-    if (*end || measured < 2.5f || measured > 4.5f) {
+    if (*end || measured < POWER_MEASURE_MIN || measured > POWER_MEASURE_MAX) {
         fprintf(out, "usage: power calibrate <measured battery volts, 2.5-4.5>\n");
         return 1;
     }

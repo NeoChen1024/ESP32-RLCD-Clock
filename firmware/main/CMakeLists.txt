@@ -21,9 +21,10 @@ idf_component_register(
          "http_events.c"
          "http_config.c"
          "power_mgr.c"
+         "router_mgr.c"
     INCLUDE_DIRS "."
     EMBED_TXTFILES "files.html" "home.html" "events.html" "config.html" "web_style.css"
-    REQUIRES esp_wifi esp_netif nvs_flash esp_http_server lwip console esp_timer u8g2 esp_driver_usb_serial_jtag u8g2_st7305 esp_driver_i2c esp_adc fatfs sdmmc esp_driver_sdmmc wear_levelling esp_driver_i2s esp_driver_gpio
+    REQUIRES esp_wifi esp_netif nvs_flash esp_http_server esp_http_client lwip console esp_timer u8g2 esp_driver_usb_serial_jtag u8g2_st7305 esp_driver_i2c esp_adc fatfs sdmmc esp_driver_sdmmc wear_levelling esp_driver_i2s esp_driver_gpio
 )
 
 # Shared pure-C sources: compile the common/ copies directly so host and
@@ -42,7 +43,11 @@ target_sources(${COMPONENT_LIB} PRIVATE
     "${CMAKE_CURRENT_LIST_DIR}/../../common/wav_format.c"
     "${CMAKE_CURRENT_LIST_DIR}/../../common/audio_source.c"
     "${CMAKE_CURRENT_LIST_DIR}/../../common/render_faces.c"
-    "${CMAKE_CURRENT_LIST_DIR}/../../common/frame_export.c"
+    "${CMAKE_CURRENT_LIST_DIR}/../../common/router_model.c"
+    "${CMAKE_CURRENT_LIST_DIR}/../../common/render_router.c"
+  "${CMAKE_CURRENT_LIST_DIR}/../../common/gzip_stream.c"
+  "${CMAKE_CURRENT_LIST_DIR}/../../common/button_gesture.c"
+  "${CMAKE_CURRENT_LIST_DIR}/../../common/frame_export.c"
 )
 target_include_directories(${COMPONENT_LIB} PUBLIC "${CMAKE_CURRENT_LIST_DIR}/../../common")
 # Lower bound of plausible wall time (common/clock_health), taken when CMake

@@ -16,12 +16,15 @@ add_compile_definitions(RLCD_BUILD_EPOCH=${RLCD_BUILD_EPOCH})
 # ---- SDL3 (host display backend) ----
 find_package(SDL3 CONFIG REQUIRED)
 find_package(PkgConfig REQUIRED)
+find_package(ZLIB REQUIRED)
+find_package(Threads REQUIRED)
 pkg_check_modules(CJSON REQUIRED IMPORTED_TARGET libcjson)
+pkg_check_modules(CURL REQUIRED IMPORTED_TARGET libcurl)
 
 # ---- managed files and events (shared common/ sources) ----
 add_library(rlcd_files STATIC ../common/storage_files.c ../common/event_file.c
   ../common/event_rule.c ../common/tz_rule.c ../common/leap_table.c ../common/sha1.c
-  ../common/wav_format.c ../common/audio_source.c)
+  ../common/wav_format.c ../common/audio_source.c ../common/router_model.c)
 target_include_directories(rlcd_files PUBLIC ../common PRIVATE ../contrib/dr_libs)
 target_link_libraries(rlcd_files PUBLIC PkgConfig::CJSON)
 target_compile_options(rlcd_files PRIVATE -Wall -Wextra -Werror)
@@ -37,12 +40,15 @@ add_executable(rlcd_host
   src/main.c
   src/host_time.c
   src/sdl3_backend.c
+  src/router_client.c
   ../common/time_model.c
   ../common/render_faces.c
+  ../common/render_router.c
+  ../common/gzip_stream.c
   ../common/frame_export.c
 )
 target_include_directories(rlcd_host PRIVATE src ../common)
-target_link_libraries(rlcd_host PRIVATE u8g2_core SDL3::SDL3 rlcd_files)
+target_link_libraries(rlcd_host PRIVATE u8g2_core SDL3::SDL3 rlcd_files PkgConfig::CURL ZLIB::ZLIB Threads::Threads)
 
 if(CMAKE_BUILD_TYPE STREQUAL "Release")
   target_compile_options(rlcd_host PRIVATE -O2)
@@ -84,10 +90,11 @@ target_compile_options(test_network_managers PRIVATE -UNDEBUG -Wall -Wextra -Wer
 add_test(NAME network_managers COMMAND test_network_managers)
 
 add_executable(test_render_trust tests/test_render_trust.c src/sdl3_backend.c
-  ../common/render_faces.c ../common/time_model.c ../common/frame_export.c)
+  ../common/render_faces.c ../common/render_router.c ../common/router_model.c
+  ../common/time_model.c ../common/frame_export.c)
 target_include_directories(test_render_trust PRIVATE src ../common)
 target_compile_options(test_render_trust PRIVATE -UNDEBUG)
-target_link_libraries(test_render_trust PRIVATE u8g2_core SDL3::SDL3)
+target_link_libraries(test_render_trust PRIVATE u8g2_core SDL3::SDL3 PkgConfig::CJSON)
 add_test(NAME render_trust COMMAND test_render_trust)
 
 add_executable(test_tz_leap tests/test_tz_leap.c ../common/tz_rule.c
@@ -129,6 +136,22 @@ target_link_libraries(test_config_mgr PRIVATE rlcd_files)
 target_compile_options(test_config_mgr PRIVATE -UNDEBUG -Wall -Wextra -Werror)
 add_test(NAME config_mgr COMMAND test_config_mgr)
 target_compile_definitions(test_config_mgr PRIVATE REPO_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
+
+add_executable(test_router_model tests/test_router_model.c)
+target_link_libraries(test_router_model PRIVATE rlcd_files)
+target_compile_options(test_router_model PRIVATE -UNDEBUG -Wall -Wextra -Werror)
+add_test(NAME router_model COMMAND test_router_model)
+
+add_executable(test_button_gesture tests/test_button_gesture.c ../common/button_gesture.c)
+target_include_directories(test_button_gesture PRIVATE ../common)
+target_compile_options(test_button_gesture PRIVATE -UNDEBUG -Wall -Wextra -Werror)
+add_test(NAME button_gesture COMMAND test_button_gesture)
+
+add_executable(test_gzip_stream tests/test_gzip_stream.c ../common/gzip_stream.c)
+target_include_directories(test_gzip_stream PRIVATE ../common)
+target_compile_options(test_gzip_stream PRIVATE -UNDEBUG -Wall -Wextra -Werror)
+target_link_libraries(test_gzip_stream PRIVATE ZLIB::ZLIB)
+add_test(NAME gzip_stream COMMAND test_gzip_stream)
 
 add_executable(test_wifi_secrets tests/test_wifi_secrets.c ../firmware/main/wifi_secrets.c)
 target_include_directories(test_wifi_secrets PRIVATE ../contrib/dr_libs tests/fakes ../firmware/main)

@@ -77,9 +77,19 @@ int esp_wifi_set_storage(int x) { (void)x; return 0; }
 int esp_wifi_set_mode(int x) { (void)x; return 0; }
 int esp_wifi_set_config(int x, const wifi_config_t *c) { (void)x; fake_wifi_config = *c; return 0; }
 int esp_wifi_start(void) { fake_start_calls++; esp_event_post(WIFI_EVENT, WIFI_EVENT_STA_START, NULL, 0, 0); return 0; }
-int esp_wifi_stop(void) { esp_event_post(WIFI_EVENT, WIFI_EVENT_STA_DISCONNECTED, NULL, 0, 0); esp_event_post(WIFI_EVENT, WIFI_EVENT_STA_STOP, NULL, 0, 0); return 0; }
+static void post_disconnected(void)
+{
+    wifi_event_sta_disconnected_t evt = { .reason = 1 };
+    esp_event_post(WIFI_EVENT, WIFI_EVENT_STA_DISCONNECTED, &evt, sizeof evt, 0);
+}
+void fake_sta_disconnected(void)
+{
+    wifi_event_sta_disconnected_t evt = { .reason = 1 };
+    fake_event(WIFI_EVENT, WIFI_EVENT_STA_DISCONNECTED, &evt);
+}
+int esp_wifi_stop(void) { post_disconnected(); esp_event_post(WIFI_EVENT, WIFI_EVENT_STA_STOP, NULL, 0, 0); return 0; }
 int esp_wifi_connect(void) { fake_connect_calls++; return 0; }
-int esp_wifi_disconnect(void) { esp_event_post(WIFI_EVENT, WIFI_EVENT_STA_DISCONNECTED, NULL, 0, 0); return 0; }
+int esp_wifi_disconnect(void) { post_disconnected(); return 0; }
 int esp_wifi_sta_get_ap_info(wifi_ap_record_t *ap) { ap->rssi = -42; return 0; }
 void fake_scan_results(unsigned n, const char *const *ssids, const int8_t *rssi) {
     assert(n <= 8); scan_count = n;

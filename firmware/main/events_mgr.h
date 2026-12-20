@@ -12,7 +12,8 @@
  * A scheduler task evaluates the set while the time state is not INVALID,
  * rings the highest-priority due event through audio_mgr, rewrites once
  * events (armed false, due) through the storage journal, and polls the BOOT
- * (GPIO0) and KEY (GPIO18) buttons, which stop playback.
+ * (GPIO0) and KEY (GPIO18) buttons: a short press stops playback and a long
+ * press toggles the face (RAM-only override until reset or reboot).
  */
 
 /* Caller holds the storage mutex. */

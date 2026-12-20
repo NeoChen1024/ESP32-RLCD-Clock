@@ -20,6 +20,9 @@
  * a 400x300 visible area) passes h = visible height.
  */
 
+/* Decode one pixel from the shared framebuffer layout (above). */
+int frame_export_pixel(const uint8_t *fb, int w, int x, int y);
+
 /* Write P4 PBM: header "P4\n<w> <h>\n", then MSB-first, row-major,
  * 1 = ink (black). Returns false on write error or invalid args. */
 bool frame_export_pbm(FILE *out, const uint8_t *fb, int w, int h);

@@ -2,5 +2,7 @@
   "tz": "CST-8",
   "ntp_server": "pool.ntp.org",
   "audio_volume": 80,
-  "battery_divider": 3.0
+  "battery_divider": 3.0,
+  "face": "clock",
+  "dashboard_url": "http://192.0.2.1:8180"
 }

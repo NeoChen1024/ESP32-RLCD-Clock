@@ -13,12 +13,14 @@ host/
     main.c            SDL3 main loop, 15 Hz frame cap, keyboard input
     host_time.c       platform glue: time_model_now() (system clock and local zone)
     sdl3_backend.{h,c} u8g2 display callback + SDL3 presenter (400x300 visible, 400x304 buffer)
-  tests/            fifteen CTest targets for rendering, time, TZ/leap, events, audio decoding, sensors, RTC, network, storage, config and Wi-Fi secrets
+  tests/            eighteen CTest targets for rendering, time, TZ/leap, events, audio decoding, sensors, RTC, network, storage, config, router snapshots, gzip streaming, button gestures and Wi-Fi secrets
   tests/data/       small WAV/FLAC fixtures (ffmpeg tone, flac --best --no-padding)
   sample.png         single-face screenshot (--png output)
 ../common/            shared pure-C sources, compiled by host and firmware:
   time_model.{h,c}   integer time-scale derivations (MJD-TAI, GPS week/TOW, civil, ISO week)
-  render_faces.{h,c} u8g2 draw calls for the single all-in-one face
+  render_faces.{h,c} u8g2 draw calls for the clock face
+  router_model.{h,c} RouterDebian dashboard snapshot parser and WAN history
+  render_router.{h,c} u8g2 draw calls for the RouterDebian dashboard face
   frame_export.{h,c} PBM/BMP encoders
   tz_rule.{h,c}      POSIX TZ rule parsing, local offset and local-to-UTC conversion
   event_rule.{h,c}   event date rules, time patterns and next occurrences
@@ -49,6 +51,9 @@ host/build/rlcd_host --scale 2       # 2x scaling
 host/build/rlcd_host --pbm out.pbm   # headless: render one frame, save PBM, exit
 host/build/rlcd_host --png out.png   # headless: render one frame, save PNG, exit
 host/build/rlcd_host --events DIR --tz CST-8 --at 2026-10-02T07:40:00 --png out.png
+host/build/rlcd_host --face router --router-json /tmp/snapshot.json --png out.png
+host/build/rlcd_host --face router --router-url http://192.0.2.1:8180
+host/build/rlcd_host --face router --router-url http://192.0.2.1:8180 --router-wait 5 --png out.png
 ```
 
 `--events` loads `<name>.json` event files from a directory into the
@@ -59,6 +64,11 @@ zone with a POSIX TZ rule, and `--at` starts the clock at that local time.
 built-in value and shows `leap bi`, and an expired table shows the
 [expiry markers](../docs/time.md#display). `--low-battery VOLTS` renders the
 [low-battery screen](../docs/power.md) instead of the face.
+`--face router` shows the [RouterDebian dashboard face](../docs/router_face.md).
+`--router-url URL` runs the live `/events` client in the host process
+(gzip, reconnect, WAN history), so the face can be adjusted without flashing
+the board; `--router-wait SECONDS` collects history before a headless image.
+`--router-json FILE` loads one snapshot or an SSE/JSON-lines capture offline.
 
 The PBM/PNG paths do not initialize the SDL video subsystem, so they work on
 no-display machines without setting `SDL_VIDEODRIVER`.
@@ -72,11 +82,11 @@ no-display machines without setting `SDL_VIDEODRIVER`.
 | W   | toggle Wi-Fi-lost state           |
 | B   | toggle normal/low battery         |
 | E   | reload the `--events` directory   |
+| F   | toggle the clock and router faces |
 | Esc | quit                             |
 
-All time-scale telemetry is shown on a single face; there is no page
-switching. The main loop is capped at **15 Hz** (~66 ms/frame), sufficient
-for a 1 s-tick instrument readout.
+The main loop is capped at **15 Hz** (~66 ms/frame), sufficient for a
+1 s-tick instrument readout.
 
 A rendered sample is in [`sample.png`](sample.png) (400x300, RGBA).
 
@@ -102,7 +112,7 @@ A rendered sample is in [`sample.png`](sample.png) (400x300, RGBA).
 ctest --test-dir host/build --output-on-failure
 ```
 
-The thirteen CTest targets cover time math, WAV header parsing, bit-exact
+The eighteen CTest targets cover time math, WAV header parsing, bit-exact
 FLAC (16/24-bit) decoding against a WAV reference with rewind and damage
 detection, POSIX TZ rules checked against
 glibc, leap-seconds.list hash and step validation, frame encoding, monotonic trust and

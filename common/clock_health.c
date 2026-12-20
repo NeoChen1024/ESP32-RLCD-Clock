@@ -51,7 +51,9 @@ clock_state_t clock_health_state(const clock_health_t *h, int64_t now_us, int64_
 }
 const char *clock_state_name(clock_state_t s)
 {
-    return s == CLOCK_TRUSTED ? "trusted" : s == CLOCK_RTC_HOLD ? "rtc_hold" : "invalid";
+    static const char *const names[] = {"invalid", "trusted", "rtc_hold"};
+    _Static_assert(sizeof names / sizeof names[0] == CLOCK_RTC_HOLD + 1, "update clock_state_name");
+    return names[s];
 }
 
 #ifndef RLCD_BUILD_EPOCH

@@ -89,7 +89,7 @@ size_t storage_file_limit(const char *relative)
 int storage_config_select(const char *root, storage_config_accept_fn accept,
                           void *context, char selected[STORAGE_REL_MAX])
 {
-    if (!root || !accept || !selected || strlen(root) > 24) return -1;
+    if (!root || !accept || !selected || strlen(root) > STORAGE_ROOT_MAX) return -1;
     selected[0] = 0;
     char directory[STORAGE_PATH_MAX];
     snprintf(directory, sizeof directory, "%s/config", root);
@@ -122,7 +122,7 @@ static int compare_names(const void *a, const void *b) { return strcmp(a, b); }
 int storage_config_cleanup(const char *root, const char *keep, bool remove,
                            void (*visit)(const char *relative, void *context), void *context)
 {
-    if (!root || !keep || strncmp(keep, "config/", 7) || strlen(root) > 24) return -1;
+    if (!root || !keep || strncmp(keep, "config/", 7) || strlen(root) > STORAGE_ROOT_MAX) return -1;
     char directory[STORAGE_PATH_MAX];
     snprintf(directory, sizeof directory, "%s/config", root);
     /* Collect first: unlinking while readdir is open is unspecified. */
@@ -151,7 +151,7 @@ int storage_config_cleanup(const char *root, const char *keep, bool remove,
     if (closedir(dir)) result = -1;
     if (count) qsort(names, count, sizeof *names, compare_names);
     for (size_t i = 0; i < count && result >= 0; ++i) {
-        if (visit) visit(names[i], context);
+        visit(names[i], context);
         if (remove) {
             char path[STORAGE_PATH_MAX]; path_join(path, root, names[i]);
             if (unlink(path)) { result = -1; break; }
@@ -239,7 +239,7 @@ static int load_record(const char *root, char relative[STORAGE_REL_MAX])
     size_t n = fread(data, 1, sizeof data, f);
     bool error = ferror(f);
     if (fclose(f)) error = true;
-    if (error || n <= sizeof magic - 1 || n >= sizeof data || memcmp(data, magic, sizeof magic - 1)) return -1;
+    if (error || n <= sizeof magic - 1 || memcmp(data, magic, sizeof magic - 1)) return -1;
     size_t len = n - (sizeof magic - 1);
     if (len >= STORAGE_REL_MAX || memchr(data, 0, n)) return -1;
     memcpy(relative, data + sizeof magic - 1, len); relative[len] = 0;
@@ -263,7 +263,7 @@ int storage_txn_recover(const char *root)
 }
 int storage_txn_begin(const char *root, const char *relative)
 {
-    if (!storage_file_allowed(relative) || strlen(root) > 24) { errno = EINVAL; return -1; }
+    if (!storage_file_allowed(relative) || strlen(root) > STORAGE_ROOT_MAX) { errno = EINVAL; return -1; }
     if (storage_txn_recover(root)) { errno = EIO; return -1; }
     char path[STORAGE_PATH_MAX]; path_join(path, root, ".rlcd-txn");
     if (mkdir(path, 0700) && errno != EEXIST) return -1;

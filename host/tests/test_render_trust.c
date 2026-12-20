@@ -1,5 +1,7 @@
 #include "sdl3_backend.h"
 #include "render_faces.h"
+#include "render_router.h"
+#include "router_model.h"
 #include "time_model.h"
 #include "display_geometry.h"
 #include <assert.h>
@@ -71,4 +73,72 @@ int main(int argc, char **argv)
     render_low_battery(&g, -1, 10, "");
     assert(memcmp(current, u8g2_GetBufferPtr(&g), sizeof current));
     puts("low-battery screen renders the voltage");
+
+    /* Router face: data and link state must affect the buffer, and an
+     * invalid snapshot must not leak stale values. */
+    router_view_t rv;
+    memset(&rv, 0, sizeof rv);
+    router_snapshot_init(&rv.snapshot);
+    clock_model_t router_clock = m;
+    render_router_face(&g, &rv, &router_clock);
+    uint8_t no_data[DISP_W * BUF_H / 8];
+    memcpy(no_data, u8g2_GetBufferPtr(&g), sizeof no_data);
+    rv.snapshot.host[0] = 'x';   /* invalid snapshot: hidden */
+    render_router_face(&g, &rv, &router_clock);
+    assert(!memcmp(no_data, u8g2_GetBufferPtr(&g), sizeof no_data));
+
+    rv.snapshot.valid = true;
+    strcpy(rv.snapshot.host, "router");
+    rv.snapshot.has_wan = true;
+    rv.snapshot.wan_rated = true;
+    rv.snapshot.wan_rx_bps = 150000000;
+    rv.snapshot.wan_tx_bps = 42000000;
+    rv.snapshot.wan_rx_pps = 1234;
+    rv.snapshot.wan_tx_pps = 321;
+    rv.snapshot.has_system = true;
+    rv.snapshot.cpu_valid = true;
+    rv.snapshot.cpu_percent = 23;
+    rv.snapshot.load_valid = true;
+    rv.snapshot.load[0] = 0.42; rv.snapshot.load[1] = 0.37; rv.snapshot.load[2] = 0.31;
+    rv.snapshot.mem_valid = true;
+    rv.snapshot.mem_total_kib = 16777216;
+    rv.snapshot.mem_avail_kib = 13631488;
+    rv.snapshot.swap_valid = true;
+    rv.snapshot.swap_total_kib = 4194304;
+    rv.snapshot.swap_free_kib = 2097152;
+    rv.snapshot.rootfs_valid = true;
+    rv.snapshot.rootfs_total_bytes = 1099511627776.0;
+    rv.snapshot.rootfs_available_bytes = 824633720832.0;
+    rv.snapshot.temp_valid = true;
+    rv.snapshot.temp_max_c = 52.5;
+    rv.snapshot.uptime_valid = true;
+    rv.snapshot.uptime_s = 90061;
+    rv.snapshot.conntrack_valid = true;
+    rv.snapshot.conntrack_count = 2412;
+    rv.snapshot.conntrack_max = 262144;
+    rv.snapshot.has_interfaces = true;
+    rv.snapshot.if_total = 8; rv.snapshot.if_up = 5;
+    rv.snapshot.bgp_valid = true; rv.snapshot.bgp_established = 9; rv.snapshot.bgp_total = 11;
+    rv.snapshot.wg_valid = true; rv.snapshot.wg_active = 4; rv.snapshot.wg_total = 6;
+    rv.snapshot.vrrp_valid = true; rv.snapshot.vrrp_master = 5; rv.snapshot.vrrp_total = 5;
+    rv.link.configured = true;
+    rv.link.connected = true;
+    router_history_push(&rv.history, 150000000, 42000000);
+    router_history_push(&rv.history, 90000000, 20000000);
+    render_router_face(&g, &rv, &router_clock);
+    uint8_t live[DISP_W * BUF_H / 8];
+    memcpy(live, u8g2_GetBufferPtr(&g), sizeof live);
+    assert(memcmp(no_data, live, sizeof live));
+    rv.snapshot.wan_rx_bps = 250000000;
+    render_router_face(&g, &rv, &router_clock);
+    assert(memcmp(live, u8g2_GetBufferPtr(&g), sizeof live));
+    memcpy(live, u8g2_GetBufferPtr(&g), sizeof live);
+    rv.link.connected = false;
+    rv.link.age_s = 12;
+    render_router_face(&g, &rv, &router_clock);
+    assert(memcmp(live, u8g2_GetBufferPtr(&g), sizeof live));
+    router_clock.time_valid = false;
+    render_router_face(&g, &rv, &router_clock);
+    assert(memcmp(live, u8g2_GetBufferPtr(&g), sizeof live));
+    puts("router face renders data and link state");
 }

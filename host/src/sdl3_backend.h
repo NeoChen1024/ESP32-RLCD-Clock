@@ -12,7 +12,8 @@
  * to 400x304 (38 tile rows) because 300 is not a multiple of 8.
  */
 
-/* Initialize SDL3 window/renderer/texture. Call once before u8g2 setup. */
+/* Initialize SDL3 window/renderer/texture. scale is 1..8, validated by the
+ * caller. Call once before u8g2 setup. */
 bool sdl3_backend_init(int scale);
 
 /* Shutdown SDL3. */

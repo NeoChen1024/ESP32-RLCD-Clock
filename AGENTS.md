@@ -27,7 +27,7 @@ not dated debug transcripts or sample readings in ordinary project docs.
 
 ## Local environment
 
-This host runs Arch Linux. Use `uv` for Python tooling. ESP-IDF v6.0.2 is
+This host runs Arch Linux. Use `uv` for Python tooling. ESP-IDF v6.1.1 is
 installed at `/opt/esp-idf`; **every new shell** running `idf.py`, `esptool.py`
 or the Xtensa toolchain must first run:
 
@@ -35,7 +35,7 @@ or the Xtensa toolchain must first run:
 source /opt/esp-idf/export.sh
 ```
 
-This activates `~/.espressif/python_env/idf6.0_py3.14_env/`. If Component
+This activates `~/.espressif/python_env/idf6.1_py3.14_env/`. If Component
 Manager cache writes fail under sandboxing, set
 `XDG_CACHE_HOME=/tmp/rlcd-idf-cache` for the build. Host storage tests need
 the system `libcjson` pkg-config package.
@@ -109,3 +109,6 @@ host/build/rlcd_host --png out.png  # headless; also --pbm / --bmp
   one-second steps verify; an expired table holds its last TAI−UTC.
 - SHTC3 last-good telemetry expires after 10 seconds without a valid read.
   An ADC failure renders battery voltage as `n/a`, never as zero volts.
+- The RouterDebian face is a second renderer for the same framebuffer; it
+  never persists dashboard data. The stream client holds one outbound SSE
+  connection while Wi-Fi is connected. See `docs/router_face.md`.

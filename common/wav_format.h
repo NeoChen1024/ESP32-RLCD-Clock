@@ -27,8 +27,7 @@ typedef enum {
     WAV_UNSUPPORTED,        /* valid WAVE, but not a playable PCM format */
 } wav_result_t;
 
+/* Playable stream range shared by WAV and FLAC: mono/stereo, 8..48 kHz. */
+bool audio_format_playable(uint32_t sample_rate, uint16_t channels);
 wav_result_t wav_parse_io(const audio_io_t *io, wav_info_t *out);
-/* f is positioned anywhere; file_size is its length in bytes. */
-wav_result_t wav_parse(FILE *f, uint64_t file_size, wav_info_t *out);
-const char *wav_result_text(wav_result_t r);
 #endif

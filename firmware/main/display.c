@@ -62,7 +62,7 @@ bool display_start(void)
 u8g2_t *display_lock(void)
 {
     if (!s_lock) return NULL;
-    if (xSemaphoreTake(s_lock, portMAX_DELAY) != pdTRUE) return NULL;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
     return u8g2_st7305_get_u8g2(&s_dev);
 }
 
@@ -98,12 +98,10 @@ static void display_task(void *arg)
     (void)arg;
     for (;;) {
         u8g2_t *g = display_lock();
-        if (g) {
-            render_frame(g);
-            u8g2_SendBuffer(g);   /* triggers the ST7305 flush (inverted there) */
-            atomic_fetch_add(&s_frame_count, 1);
-            display_unlock();
-        }
+        render_frame(g);
+        u8g2_SendBuffer(g);   /* triggers the ST7305 flush (inverted there) */
+        atomic_fetch_add(&s_frame_count, 1);
+        display_unlock();
         int64_t wall_start = wall_ms_now();
         int64_t mono_start = esp_timer_get_time() / 1000;
         for (;;) {

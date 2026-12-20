@@ -90,6 +90,8 @@ keeps older ones.
 | `ntp_server` | Hostname or IPv4 address ([time sources](time.md#time-sources)) |
 | `audio_volume` | 0–100, default 80 ([audio](audio.md#volume)) |
 | `battery_divider` | Battery ADC ratio, 2.7–3.3, default 3.0 ([power](power.md#calibration)) |
+| `face` | `clock` (default) or `router` ([router face](router_face.md)) |
+| `dashboard_url` | RouterDebian dashboard base URL, `http://host[:port]`, or omitted |
 
 Unknown keys are ignored. Without a usable config the defaults are
 `<+08>-8`, DHCP/pool NTP and volume 80. CLI overrides take priority until
@@ -112,8 +114,10 @@ version through the [file API](#http-file-api) on that same volume.
 - `POST /config/battery` with `{"volts": n}` returns the divider that
   matches a meter reading ([power](power.md#calibration)). Nothing is
   applied until a version containing it is saved.
+- The Display group edits the watch face and dashboard URL
+  ([router face](router_face.md)).
 - The page warns while a serial-console override for the time zone, NTP
-  server or volume is in effect.
+  server, volume or face is in effect.
 
 Both endpoints run on the file worker under the storage mutex.
 

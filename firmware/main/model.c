@@ -25,6 +25,9 @@ static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
 static tz_rule_t s_tz = DEFAULT_RULE;
 static tz_rule_t s_config_tz = DEFAULT_RULE;
 static bool s_cli_tz;
+static rlcd_face_t s_face = RLCD_FACE_CLOCK;
+static rlcd_face_t s_config_face = RLCD_FACE_CLOCK;
+static bool s_cli_face;
 
 static leap_table_t s_leap;
 static model_leap_info_t s_leap_info;
@@ -39,9 +42,8 @@ void model_tz_set_default(void)
 
 void model_tz_set_config(const tz_rule_t *rule)
 {
-    static const tz_rule_t fallback = DEFAULT_RULE;
     taskENTER_CRITICAL(&s_lock);
-    s_config_tz = rule ? *rule : fallback;
+    s_config_tz = *rule;
     if (!s_cli_tz) s_tz = s_config_tz;
     taskEXIT_CRITICAL(&s_lock);
 }
@@ -61,6 +63,40 @@ void model_tz_get(tz_rule_t *out, bool *cli_override)
     *out = s_tz;
     if (cli_override) *cli_override = s_cli_tz;
     taskEXIT_CRITICAL(&s_lock);
+}
+
+void model_face_set_default(void)
+{
+    taskENTER_CRITICAL(&s_lock);
+    s_cli_face = false;
+    s_face = s_config_face;
+    taskEXIT_CRITICAL(&s_lock);
+}
+
+void model_face_set_config(rlcd_face_t face)
+{
+    taskENTER_CRITICAL(&s_lock);
+    s_config_face = face;
+    if (!s_cli_face) s_face = s_config_face;
+    taskEXIT_CRITICAL(&s_lock);
+}
+
+void model_face_set(rlcd_face_t face)
+{
+    taskENTER_CRITICAL(&s_lock);
+    s_cli_face = true;
+    s_face = face;
+    taskEXIT_CRITICAL(&s_lock);
+    ESP_LOGI(TAG, "face set to %s", rlcd_face_name(face));
+}
+
+rlcd_face_t model_face_get(bool *cli_override)
+{
+    taskENTER_CRITICAL(&s_lock);
+    rlcd_face_t face = s_face;
+    if (cli_override) *cli_override = s_cli_face;
+    taskEXIT_CRITICAL(&s_lock);
+    return face;
 }
 
 void model_leap_set(const leap_table_t *table, const char *volume)
